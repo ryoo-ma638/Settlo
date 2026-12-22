@@ -75,6 +75,9 @@ npm run build
 ```sh
 # テスト（変更を入れる前に毎回通す）
 npm test
+
+# 権限ルールと保存処理のテスト（手元の Firestore エミュレータを使う。Firebase CLI と Java が必要）
+npm run test:emulator
 ```
 
 > 現在の挙動は [画面と計算のコード](./src/)・[サーバー処理のコード](./functions/)と [Pull Request の履歴](https://github.com/ryoo-ma638/Settlo/pulls?q=is%3Apr+is%3Amerged)を参照してください。

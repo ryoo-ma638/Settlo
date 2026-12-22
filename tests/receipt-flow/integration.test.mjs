@@ -15,7 +15,8 @@ test('イベント詳細から実AddPaymentModalへ複数保存に必要な値�
   for (const expected of [
     ':eventId="route.params.id || \'\'"',
     ':eventName="eventData.name || \'\'"',
-    ':eventEnded="!!eventData.ended"',
+    // 終了は人ごと。全員が終えていなくても、自分が終えていれば登録させない
+    ':eventEnded="endedForMe === true"',
     ':participants="eventData.participants"',
     ':myUid="auth.currentUser?.uid || \'\'"',
     '@submit="addHistory"',

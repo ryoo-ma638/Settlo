@@ -3,10 +3,12 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../src/views/TrashView.vue', import.meta.url), 'utf8');
+const eventList = readFileSync(new URL('../src/views/EventViews.vue', import.meta.url), 'utf8');
 
-test('空状態をイベント非表示と取引記録で分ける', () => {
-  assert.match(source, /非表示にしたイベントはありません/);
-  assert.match(source, /復元できる取引記録はありません/);
+test('この画面は取引だけを扱い、非表示にしたイベントはイベント一覧から戻す', () => {
+  assert.match(source, /trashedItems\.value\.filter\(i => i\.type !== 'event'\)/);
+  assert.match(eventList, /非表示にしたイベント（/);
+  assert.match(source, /復元できる取引はありません/);
   assert.match(source, /保留中のものはありません/);
 });
 
@@ -17,7 +19,7 @@ test('読込失敗と権限不明を期限切れと断定しない', () => {
 });
 
 test('保留にも元の削除日基準の残日数を表示する', () => {
-  assert.match(source, /元の削除日から7日で自動整理されます/);
+  assert.match(source, /元の削除日から7日で自動的に整理されます/);
   assert.match(source, /あと\{\{ daysLeft\(item\) \}\}日/);
 });
 
@@ -27,11 +29,18 @@ test('共有する金銭記録には手動削除を出さない', () => {
   assert.match(source, /if \(item.type !== 'event'\) return/);
 });
 
-test('通知側へ未接続の共有復元は実行させない', () => {
-  assert.match(source, /item\._loc !== 'shared'/);
-  assert.match(source, /if \(item\._loc === 'shared'\) return/);
-  assert.match(source, /安全確認中/);
-  assert.match(source, /通知側の安全な復元処理と接続後に操作できます/);
+test('相手と共有する記録は、この画面から戻せず、理由と戻し方を伝える', () => {
+  // ボタンを出さないだけでなく、呼ばれても何もしない
+  for (const name of ['askRestorePayment', 'restorePayment', 'askRestoreSettlement', 'requestSettlementRestore']) {
+    assert.match(source, new RegExp(`const ${name} = [^\\n]*\\n  if \\(item\\._loc === 'shared'\\) return;`), name);
+  }
+  for (const action of ['askRestorePayment', 'askRestoreSettlement', 'askCancelPending']) {
+    const button = source.split('\n').findIndex((line) => line.includes(`@click="${action}(item)"`));
+    const nearby = source.split('\n').slice(button - 1, button + 1).join('\n');
+    assert.match(nearby, /item\._loc !== 'shared'/, action);
+  }
+  assert.match(source, /相手と共有している記録です。ここからは戻せません。相手のお知らせで「正しくない」を選んでもらうと元に戻せます/);
+  assert.match(source, /相手と共有している記録のため、この画面からは取り消せません/);
 });
 
 test('画面名と復元操作を対象別の言葉で区別する', () => {

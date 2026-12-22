@@ -1,5 +1,5 @@
 // Firestore ルールの検証。**エミュレータが必要**なので npm test には入れない。
-//   実行: npm run test:rules
+//   実行: npm run test:emulator
 //   （Java が要る。無いと firebase emulators:exec が起動できない）
 //
 // 見るのは2つ。

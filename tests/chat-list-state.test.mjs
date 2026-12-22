@@ -18,11 +18,16 @@ export const formatDate=()=>'',avatarColor=()=>'',avatarInitial=()=>'';
 export default {};
 `).toString('base64');
 
+// 計算だけの部品は、代役を作らず本物を使う（関数が増えても代役の足し忘れが起きない）
+const realModules = {
+  vue: import.meta.resolve('vue'),
+  '@/lib/selfName': new URL('../src/lib/selfName.js', import.meta.url).href,
+};
 const { io, route } = await import(mockUrl);
 async function component(path) {
   const { descriptor } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
   const source = compileScript(descriptor, { id: path }).content
-    .replace(/from ['"]([^'"]+)['"]/g, (_all, name) => `from ${JSON.stringify(name === 'vue' ? import.meta.resolve('vue') : mockUrl)}`);
+    .replace(/from ['"]([^'"]+)['"]/g, (_all, name) => `from ${JSON.stringify(realModules[name] || mockUrl)}`);
   const result = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
   result.render = () => null;
   return result;
