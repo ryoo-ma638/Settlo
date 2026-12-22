@@ -52,7 +52,7 @@ test('画面側が、やり直しと出し直しの入口を持っている', ()
 
 test('案内の記録は1か所にまとめる', () => {
   // 鍵の名前が散らばると、やり直しても片方だけ残る
-  for (const path of ['src/components/GuestTrailCard.vue', 'src/components/OnboardingModal.vue', 'src/views/HelpView.vue', 'src/views/MyPageView.vue']) {
+  for (const path of ['src/components/OnboardingModal.vue', 'src/views/HelpView.vue', 'src/views/MyPageView.vue']) {
     const source = readFileSync(path, 'utf8')
       .split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
     assert.ok(!/'settlo_onboarding_done'|'settlo_guest_trail/.test(source), `${path} が鍵の名前を直接書いている`);

@@ -96,7 +96,7 @@ npm test
 src/
 ├─ views/        # 画面（Home / Event / Money / Friend / Login など）
 ├─ components/   # UI部品（モーダル・カード・アイコン）
-├─ composables/  # useSettlement（相手ごとの精算）など
+├─ composables/  # useNotificationCounts（下のメニューに出す未読の件数）など
 ├─ lib/          # 金額・状態の計算（純粋関数）。テストはここに対して書く
 ├─ assets/       # base.css（デザイントークン）/ main.css
 └─ firebase.js   # Firebase 初期化
