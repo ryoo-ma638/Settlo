@@ -25,7 +25,14 @@
           <div
             class="status-card detail-card blue-bg clickable-card"
             @click="handleCardClick(0, '/payment?tab=waiting')"
-          > <div class="card-main">
+          >
+            <!-- カードの中に明細のボタンがあるので、金額の部分だけをボタンにする -->
+            <div
+              class="card-main"
+              role="button" tabindex="0"
+              @keydown.enter="handleCardClick(0, '/payment?tab=waiting')"
+              @keydown.space.prevent="handleCardClick(0, '/payment?tab=waiting')"
+            >
               <span class="detail-sub">{{ headline.receive.caption }}</span>
               <span class="detail-label"><span class="dir-arrow" aria-hidden="true">↙</span>受け取る</span>
               <div class="price-large">¥{{ headline.receive.amount.toLocaleString() }}</div>
@@ -45,7 +52,10 @@
                 class="recent-item"
                 v-for="(item, index) in summary.receivableList.slice(0, 2)"
                 :key="index"
+                role="button" tabindex="0"
                 @click.stop="item.id ? navigateIfActive(0, '/payment-detail/waiting-' + item.id) : null"
+                @keydown.enter="item.id ? navigateIfActive(0, '/payment-detail/waiting-' + item.id) : null"
+                @keydown.space.prevent="item.id ? navigateIfActive(0, '/payment-detail/waiting-' + item.id) : null"
               >
                 <span class="recent-name">
                   {{ item.name }}（{{ item.itemName }}）
@@ -113,7 +123,13 @@
           <div 
             class="status-card detail-card orange-bg clickable-card"
             @click="handleCardClick(2, '/payment?tab=unpaid')"
-          > <div class="card-main">
+          >
+            <div
+              class="card-main"
+              role="button" tabindex="0"
+              @keydown.enter="handleCardClick(2, '/payment?tab=unpaid')"
+              @keydown.space.prevent="handleCardClick(2, '/payment?tab=unpaid')"
+            >
               <span class="detail-sub">{{ headline.pay.caption }}</span>
               <span class="detail-label"><span class="dir-arrow" aria-hidden="true">↗</span>支払う</span>
               <div class="price-large">¥{{ headline.pay.amount.toLocaleString() }}</div>
@@ -133,7 +149,10 @@
                 class="recent-item"
                 v-for="(item, index) in summary.payableList.slice(0, 2)"
                 :key="'p'+index"
+                role="button" tabindex="0"
                 @click.stop="item.id ? navigateIfActive(2, '/payment-detail/unpaid-' + item.id) : null"
+                @keydown.enter="item.id ? navigateIfActive(2, '/payment-detail/unpaid-' + item.id) : null"
+                @keydown.space.prevent="item.id ? navigateIfActive(2, '/payment-detail/unpaid-' + item.id) : null"
               >
                 <span class="recent-name">
                   {{ item.name }}（{{ item.itemName }}）
@@ -161,7 +180,16 @@
       </div>
   
       <div class="carousel-dots">
-        <span v-for="n in 3" :key="n" class="dot" :class="{ active: currentCard === n-1 }" @click="scrollToCard(n-1)"></span>
+        <button
+          v-for="n in 3"
+          :key="n"
+          type="button"
+          class="dot"
+          :class="{ active: currentCard === n-1 }"
+          :aria-label="`${['受け取る', '全体', '支払う'][n-1]}のカードを見る`"
+          :aria-current="currentCard === n-1 ? 'true' : null"
+          @click="scrollToCard(n-1)"
+        ></button>
       </div>
     </section>
   </template>
@@ -357,6 +385,9 @@ const props = defineProps({
   }
   .recent-item:active { background: rgba(255,255,255,0.3); transform: scale(0.98); }
   .recent-item:last-child { margin-bottom: 0; }
+  /* 青・橙の上では緑の枠が見えにくいので白にする */
+  .card-main:focus-visible, .recent-item:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .card-main:focus-visible { border-radius: 6px; }
   .recent-name { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .recent-amount { flex-shrink: 0; }
   .recent-badge { flex-shrink: 0; background: rgba(255,255,255,0.30); padding: 1px 7px; border-radius: 8px; font-size: 9px; font-weight: bold; }
@@ -420,7 +451,7 @@ const props = defineProps({
   
   /* 🌟 ドットをボタン化 */
   .carousel-dots { display: flex; justify-content: center; gap: 8px; margin-top: 15px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background-color: var(--c-line-strong); transition: all 0.3s ease; cursor: pointer; }
+  .dot { width: 8px; height: 8px; padding: 0; border-radius: 50%; background-color: var(--c-line-strong); transition: all 0.3s ease; cursor: pointer; }
   .dot:active { transform: scale(1.5); }
   .dot.active { background-color: var(--c-brand); width: 24px; border-radius: 10px; }
   </style>

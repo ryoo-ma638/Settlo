@@ -22,12 +22,28 @@
           </div>
           
           <div class="comparison-row">
-            <div class="comp-box blue-border" :class="{ 'active-box': filterType === 'waiting' }" @click="filterType = 'waiting'">
+            <div
+              class="comp-box blue-border"
+              :class="{ 'active-box': filterType === 'waiting' }"
+              role="button" tabindex="0"
+              :aria-pressed="filterType === 'waiting'"
+              @click="filterType = 'waiting'"
+              @keydown.enter="filterType = 'waiting'"
+              @keydown.space.prevent="filterType = 'waiting'"
+            >
               <span>受け取る分</span>
               <strong>¥{{ waitingTotal.toLocaleString() }}</strong>
             </div>
             <div class="comp-operator">ー</div>
-            <div class="comp-box orange-border" :class="{ 'active-box': filterType === 'pay' }" @click="filterType = 'pay'">
+            <div
+              class="comp-box orange-border"
+              :class="{ 'active-box': filterType === 'pay' }"
+              role="button" tabindex="0"
+              :aria-pressed="filterType === 'pay'"
+              @click="filterType = 'pay'"
+              @keydown.enter="filterType = 'pay'"
+              @keydown.space.prevent="filterType = 'pay'"
+            >
               <span>支払う分</span>
               <strong>¥{{ unpaidTotal.toLocaleString() }}</strong>
             </div>
@@ -49,7 +65,13 @@
                 <svg v-if="item.included" viewBox="0 0 24 24"><path d="M6 12h12"/></svg>
                 <svg v-else viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>
               </button>
-              <div class="item-info">
+              <!-- 枠ごとボタンにすると、−／＋をキーで押したときに詳細まで開く。名前の部分だけをボタンにする -->
+              <div
+                class="item-info"
+                role="button" tabindex="0"
+                @keydown.enter="openDetailOverlay(item)"
+                @keydown.space.prevent="openDetailOverlay(item)"
+              >
                 <span class="badge" :class="item.type">{{ item.type === 'waiting' ? '受' : '払' }}</span>
                 <span class="name">
                   {{ item.eventName }}

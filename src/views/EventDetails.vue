@@ -9,7 +9,13 @@
     <main v-if="!isBlocked" class="content">
       <p v-if="viewState === 'loading' && slowLoading" class="ev-slow-note" role="status">読み込みに時間がかかっています。通信状況をご確認ください。</p>
       <div class="summary-card">
-        <div class="total-section clickable" @click="scrollToTimeline">
+        <div
+          class="total-section clickable"
+          role="button" tabindex="0"
+          @click="scrollToTimeline"
+          @keydown.enter="scrollToTimeline"
+          @keydown.space.prevent="scrollToTimeline"
+        >
           <span class="label"><span class="event-genre"><GenreIcon :type="eventData.tag" /></span>{{ outstandingLabel }} <span class="arrow-down">履歴を見る ↓</span></span>
           <h1 class="total-amount">¥{{ outstandingTotal.toLocaleString() }}</h1>
           <span class="total-sub">立替の合計 ¥{{ eventData.total.toLocaleString() }}</span>
@@ -115,7 +121,15 @@
         <div class="timeline">
           <div v-if="filteredHistory.length === 0" class="empty-state">該当する履歴はありません</div>
           
-          <div class="timeline-item" v-for="history in filteredHistory" :key="history.id" @click="openHistoryDetail(history)">
+          <div
+            class="timeline-item"
+            v-for="history in filteredHistory"
+            :key="history.id"
+            role="button" tabindex="0"
+            @click="openHistoryDetail(history)"
+            @keydown.enter="openHistoryDetail(history)"
+            @keydown.space.prevent="openHistoryDetail(history)"
+          >
             <div class="timeline-line"></div>
             <div class="timeline-dot"></div>
             
@@ -152,7 +166,13 @@
 
       <div class="participants-card">
         <div class="participants-section" @click="openParticipants">
-          <div class="participants-header">
+          <!-- 枠の中に「招待」ボタンがあるので、見出しの行だけをボタンにする -->
+          <div
+            class="participants-header"
+            role="button" tabindex="0"
+            @keydown.enter="openParticipants"
+            @keydown.space.prevent="openParticipants"
+          >
             <span class="label">参加者 ({{ eventData.participants.length }}名)</span>
             <span class="arrow">›</span>
           </div>
