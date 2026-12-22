@@ -2,7 +2,7 @@
 // 画面の見た目ではなく「押した先が本当にその画面か」「押したラベルと画面名が同じか」を守る。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const read = (p) => readFileSync(new URL('../src/' + p, import.meta.url), 'utf8');
 
@@ -95,4 +95,67 @@ test('押せる行は、キーボードでも選べる', () => {
 test('作成と参加のタブは、URLと合っている', () => {
   const makeEvent = read('views/MakeEventView.vue');
   assert.match(makeEvent, /watch\(\(\) => route\.query\.join/, '戻る・進むでタブとURLがずれる');
+});
+
+// ここから下は、押せる所がキーボードと読み上げでも使えるかを、全画面ぶん見る。
+const TAG = /<(\/?)([A-Za-z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+const NATIVE = new Set(['button', 'a', 'input', 'select', 'textarea', 'label', 'summary', 'router-link']);
+const VOID = new Set(['input', 'img', 'br', 'hr']);
+
+// 画面ごとに、開始タグの一覧と、それぞれの中に入っているタグを取り出す
+const screens = readdirSync(new URL('../src/', import.meta.url), { recursive: true })
+  .map((file) => String(file).replaceAll('\\', '/'))
+  .filter((file) => file.endsWith('.vue'))
+  .map((file) => {
+    const template = (read(file).match(/<template>[\s\S]*<\/template>/)?.[0] ?? '').replace(/<!--[\s\S]*?-->/g, '');
+    const tags = [];
+    const open = [];
+    for (const [, closing, name, attrs] of template.matchAll(TAG)) {
+      if (closing) {
+        while (open.length && open.pop().name !== name);
+        continue;
+      }
+      const tag = { name, attrs, className: attrs.match(/(?<!:)class="([^"]*)"/)?.[1] ?? '', inside: [] };
+      open.forEach((parent) => parent.inside.push(tag));
+      tags.push(tag);
+      if (!attrs.trimEnd().endsWith('/') && !VOID.has(name)) open.push(tag);
+    }
+    return { file, tags };
+  });
+
+const isRoleButton = (tag) => /(?<!:)role="button"/.test(tag.attrs);
+const isKeyReady = (tag) => isRoleButton(tag) && /tabindex="0"/.test(tag.attrs)
+  && /@keydown\.enter=/.test(tag.attrs) && /@keydown\.space\.prevent=/.test(tag.attrs);
+
+// 枠は指で押せる広さを残すだけで、キーボードでは中のボタン（右の欄）を使う所
+const WIDE_TAP = [
+  ['components/PaymentCarousel.vue', 'status-card detail-card blue-bg clickable-card', 'card-main'],
+  ['components/PaymentCarousel.vue', 'status-card detail-card orange-bg clickable-card', 'card-main'],
+  ['components/PaymentCarousel.vue', 'status-card summary-card white-bg clickable-card', 'summary-total'],
+  ['views/CombinedSettlementView.vue', 'history-item', 'item-info'],
+  ['views/EventDetails.vue', 'participants-section', 'participants-header'],
+];
+
+test('押せる所は、キーボードでも選んで押せる', () => {
+  const missed = [];
+  for (const { file, tags } of screens) {
+    for (const tag of tags) {
+      // @click.self は、背景を押して閉じる所。閉じるボタンが別にある
+      if (!/@click(?!\.self)[\w.]*="/.test(tag.attrs)) continue;
+      if (/^[A-Z]/.test(tag.name) || NATIVE.has(tag.name) || isKeyReady(tag)) continue;
+      const wide = WIDE_TAP.find(([f, outer]) => f === file && outer === tag.className);
+      const covered = wide && tag.inside.some((t) => t.className === wide[2] && (t.name === 'button' || isKeyReady(t)));
+      if (!covered) missed.push(`${file} <${tag.name} class="${tag.className}">`);
+    }
+  }
+  assert.deepEqual(missed, []);
+});
+
+test('ボタンの中に、別のボタンを入れない', () => {
+  // 中のボタンをEnterで押したときに外側も動き、Spaceでは中のボタンが効かなくなる
+  const nested = screens.flatMap(({ file, tags }) => tags
+    .filter((tag) => (tag.name === 'button' || isRoleButton(tag))
+      && tag.inside.some((t) => NATIVE.has(t.name) || isRoleButton(t)))
+    .map((tag) => `${file} <${tag.name} class="${tag.className}">`));
+  assert.deepEqual(nested, []);
 });

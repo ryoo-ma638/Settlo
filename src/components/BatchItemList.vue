@@ -2,7 +2,15 @@
     <section class="history-section">
       <h3 class="section-sub">まとめての内訳</h3>
       <div class="item-list">
-        <div v-for="item in items" :key="item.id" class="item-row" @click="$emit('select', item)">
+        <div
+          v-for="item in items"
+          :key="item.id"
+          class="item-row"
+          role="button" tabindex="0"
+          @click="$emit('select', item)"
+          @keydown.enter="$emit('select', item)"
+          @keydown.space.prevent="$emit('select', item)"
+        >
           <div class="item-info">
             <span class="row-date">{{ item.date }}</span>
             <span class="row-name">{{ item.itemName }}</span>

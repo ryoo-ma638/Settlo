@@ -34,7 +34,15 @@
             </div>
           </div>
 
-          <div class="ev" v-for="event in ongoingEvents" :key="event.id" @click="goToEventDetail(event.id)">
+          <div
+            class="ev"
+            v-for="event in ongoingEvents"
+            :key="event.id"
+            role="button" tabindex="0"
+            @click="goToEventDetail(event.id)"
+            @keydown.enter="goToEventDetail(event.id)"
+            @keydown.space.prevent="goToEventDetail(event.id)"
+          >
             <span class="ev__tag">{{ event.tag }}</span>
             <div class="ev__info">
               <h3 class="ev__name">{{ event.name }}</h3>

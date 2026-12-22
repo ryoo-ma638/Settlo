@@ -18,7 +18,7 @@
       </button>
     </div>
 
-    <h1 class="topbar__brand" @click="navigate('/')">Settlo</h1>
+    <h1 class="topbar__brand"><button type="button" class="topbar__brand-btn" @click="navigate('/')">Settlo</button></h1>
 
     <div class="topbar__right">
       <NotificationIcon ref="notifRef" />
@@ -218,9 +218,10 @@ onUnmounted(() => {
   font-weight: var(--fw-black);
   letter-spacing: 0.02em;
   color: var(--c-brand-strong);
-  cursor: pointer;
   white-space: nowrap;
 }
+/* 見た目は見出しのまま、押せるボタンにする */
+.topbar__brand-btn { display: block; padding: 0; font: inherit; letter-spacing: inherit; }
 
 .topbar__right {
   flex-shrink: 0;
