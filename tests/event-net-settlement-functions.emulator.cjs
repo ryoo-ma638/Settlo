@@ -11,8 +11,9 @@ const admin = requireFromFunctions("firebase-admin");
 const { createEventNetSettlementService } = require("../functions/eventNetSettlement.js");
 
 const projectId = process.env.EVENT_NET_FUNCTIONS_PROJECT || "demo-settlo-event-net-functions";
-const port = process.env.EVENT_NET_FUNCTIONS_PORT || "8093";
-process.env.FIRESTORE_EMULATOR_HOST = `127.0.0.1:${port}`;
+if (!/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST || "")) {
+  throw new Error("npm run test:emulator で実行してください（手元のエミュレータだけにつなぐ）。");
+}
 
 const app = admin.initializeApp({ projectId }, `event-net-functions-${Date.now()}`);
 const db = app.firestore();
@@ -82,7 +83,10 @@ test("第三者を拒否し、同じ支払い報告の再送で通知を増や�
   assert.equal(first.status, "awaiting_approval");
   assert.equal(replay.replay, true);
   const notices = await db.collection("notifications").where("planId", "==", planId).get();
-  assert.equal(notices.size, 1);
+  // 開始のお知らせ（B・C宛て）も同じ planId を持つので、支払い報告の分だけを数える
+  const reports = notices.docs.map((snap) => snap.data())
+    .filter((notice) => notice.type === "event_settlement_approval_request");
+  assert.deepEqual(reports.map((notice) => notice.toUserId), ["B"]);
 });
 
 test("1行だけ承認しても元取引は完了せず、全行承認時だけ完了する", async () => {

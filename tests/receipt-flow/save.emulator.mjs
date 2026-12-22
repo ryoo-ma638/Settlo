@@ -7,11 +7,13 @@ import { evenShares } from '../../src/lib/evenShares.js';
 
 // 専用demoプロジェクト/localhost固定。本番設定・環境変数・共有データは読まない。
 const projectId = 'demo-receipt-flow';
-const enabled = process.env.RECEIPT_EMULATOR_TEST === '1';
-test('専用Firestoreエミュレータ：現行rulesで一括保存・競合・拒否・応答断を確認', {skip: !enabled}, async t => {
+const [host, portText] = (process.env.FIRESTORE_EMULATOR_HOST || '').split(':');
+const port = Number(portText);
+if (host !== '127.0.0.1' || !port) throw new Error('npm run test:emulator で実行してください（手元のエミュレータだけにつなぐ）。');
+test('専用Firestoreエミュレータ：現行rulesで一括保存・競合・拒否・応答断を確認', async t => {
   const app=initializeApp({projectId,apiKey:'demo-key'}, `receipt-${Date.now()}`);
   const db=firestore.getFirestore(app);
-  firestore.connectFirestoreEmulator(db,'127.0.0.1',8087,{mockUserToken:{sub:'demo-c',user_id:'demo-c'}});
+  firestore.connectFirestoreEmulator(db,host,port,{mockUserToken:{sub:'demo-c',user_id:'demo-c'}});
   const bindings={...firestore,db,paymentThreadId:id=>`pay-${id}`,ensurePaymentThread: async (id,info) => firestore.setDoc(firestore.doc(db,'threads',`pay-${id}`),info)};
   setFirestoreBindings(bindings);
   const people=[{id:'demo-a',name:'参加者A'},{id:'demo-b',name:'参加者B'},{id:'demo-c',name:'参加者C'}];
@@ -66,7 +68,7 @@ test('専用Firestoreエミュレータ：現行rulesで一括保存・競合・
       const input=await newPlan();
       const otherApp=initializeApp({projectId,apiKey:'demo-key'},`outsider-${Date.now()}`);
       const otherDb=firestore.getFirestore(otherApp);
-      firestore.connectFirestoreEmulator(otherDb,'127.0.0.1',8087,{mockUserToken:{sub:'outsider',user_id:'outsider'}});
+      firestore.connectFirestoreEmulator(otherDb,host,port,{mockUserToken:{sub:'outsider',user_id:'outsider'}});
       setFirestoreBindings({...bindings,db:otherDb});
       try {assert.equal((await saveOnePayment(input)).status,'failed');} finally {setFirestoreBindings(bindings);await firestore.terminate(otherDb);await deleteApp(otherApp);}
       assert.equal((await firestore.getDocFromServer(firestore.doc(db,'events',input.eventId))).data().totalAmount,0);

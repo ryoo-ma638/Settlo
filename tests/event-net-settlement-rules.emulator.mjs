@@ -5,10 +5,10 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import * as sdk from 'firebase/firestore';
 
 const projectId = process.env.EVENT_NET_RULES_PROJECT || 'demo-settlo-event-net-rules';
-const host = '127.0.0.1';
-const port = Number(process.env.EVENT_NET_RULES_PORT || 8092);
+const [host, portText] = (process.env.FIRESTORE_EMULATOR_HOST || '').split(':');
+const port = Number(portText);
 if (!/^demo-settlo-event-net-[a-z0-9-]+$/.test(projectId)) throw new Error('専用demoプロジェクトを指定してください。');
-if (process.env.FIRESTORE_EMULATOR_HOST !== `${host}:${port}`) throw new Error(`FIRESTORE_EMULATOR_HOST=${host}:${port} を指定してください。`);
+if (host !== '127.0.0.1' || !port) throw new Error('npm run test:emulator で実行してください（手元のエミュレータだけにつなぐ）。');
 
 const require = createRequire(new URL('../functions/package.json', import.meta.url));
 const { initializeApp: initializeAdminApp, deleteApp: deleteAdminApp } = require('firebase-admin/app');

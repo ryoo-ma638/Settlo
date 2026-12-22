@@ -1,5 +1,5 @@
 // ゲスト権限の最小修正（S1〜S4）が、コードに入っているかを見る。
-// ルール本体の動きは tests/rules-emulator.test.mjs（要エミュレータ）で確かめている。
+// ルール本体の動きは tests/rules.emulator.mjs（要エミュレータ）で確かめている。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
