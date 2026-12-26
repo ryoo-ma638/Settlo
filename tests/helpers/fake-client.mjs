@@ -77,7 +77,8 @@ export const onSnapshot = (ref, ...rest) => {
 
 const write = async (kind, path, data) => {
   if (io.hold) await io.hold; // 通信の途中を作る
-  if (io.failOn?.(path)) throw new Error('書き込めない');
+  const refused = io.failOn?.(path); // true か、画面へ渡したいエラーそのもの
+  if (refused) throw refused === true ? new Error('書き込めない') : refused;
   if (kind === 'update' && !io.docs.has(path)) throw new Error(`無い文書への更新: ${path}`);
   if (kind === 'delete') io.docs.delete(path);
   else io.docs.set(path, merged(kind === 'update' ? io.docs.get(path) : {}, data));
@@ -110,6 +111,12 @@ export const ensureThread = note('ensureThread');
 export const httpsCallable = () => async () => ({ data: {} });
 export const COUNTER_REVERT_TEXT = '';
 export const fetchBatchTransactions = async () => [];
-export const decideSettlementApproval = async () => ({});
-export const settlementErrorMessage = () => '';
+export const decideSettlementApproval = async (input) => {
+  if (io.hold) await io.hold;
+  const refused = io.failOn?.('settlementBatch');
+  if (refused) throw refused === true ? new Error('確定できない') : refused;
+  io.posts.push(['decideSettlementApproval', input]);
+  return {};
+};
+export const settlementErrorMessage = (error, fallback) => (error?.code ? error.message : fallback); // 本物と同じく、理由が付いていればそれを使う
 export const makeRequestId = () => 'request';

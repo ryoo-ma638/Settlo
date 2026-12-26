@@ -1,13 +1,16 @@
 <template>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="inline">
     <transition name="toast">
-      <div v-if="toastMsg" class="gtoast" role="status" aria-live="polite">{{ toastMsg }}</div>
+      <div v-if="toastMsg" class="gtoast" :class="{ 'gtoast--inline': inline }" role="status" aria-live="polite">{{ toastMsg }}</div>
     </transition>
   </Teleport>
 </template>
 
 <script setup>
 import { toastMsg } from '../lib/toast';
+
+// inline … 画面の下の決まった位置ではなく、置いた場所のすぐ上に出す（チャット用）
+defineProps({ inline: { type: Boolean, default: false } });
 </script>
 
 <style scoped>
@@ -31,6 +34,8 @@ import { toastMsg } from '../lib/toast';
   text-align: center;
   white-space: pre-line;
 }
+/* 下の欄の高さが変わる画面で、ボタンに重ならないようにする。出ている間も下の画面を触れる */
+.gtoast--inline { position: absolute; bottom: 8px; width: max-content; pointer-events: none; }
 .toast-enter-active, .toast-leave-active { transition: opacity 0.25s ease, transform 0.25s ease; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
 </style>

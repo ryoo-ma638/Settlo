@@ -8,6 +8,8 @@ import { buildEventNetSettlement } from '../src/lib/eventNetSettlement.js';
 import { eventEndState, endByMe } from '../src/lib/eventEnd.js';
 import { payerNameOf as payerNameFrom } from '../src/lib/payerName.js';
 
+console.log = () => {}; // 画面が残す途中経過を出さない（理由は helpers/screen.mjs）
+
 // 実際の画面の選択欄と computed を検証する。通信・保存・精算計算は対象外。
 const { descriptor } = parse(readFileSync(new URL('../src/views/EventDetails.vue', import.meta.url), 'utf8'));
 const models = Object.fromEntries([...descriptor.template.content.matchAll(/<select\s+v-model="([^"]+)"[^>]*aria-label="([^"]+)"/g)].map(match => [match[2], match[1]]));

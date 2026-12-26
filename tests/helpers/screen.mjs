@@ -6,6 +6,10 @@ import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import * as Vue from 'vue';
 import { createRouter, createMemoryHistory, useRoute } from 'vue-router';
 
+// 画面が残す途中経過（「🚀 受信したデータ」など）は出さない。node --test は結果も同じ出口で受け渡すため、
+// 混み合うと文字と結果がくっついて読めなくなり、合っているテストが落ちる
+console.log = () => {};
+
 const SRC = new URL('../../src/', import.meta.url);
 const read = (path) => readFileSync(new URL(path, SRC), 'utf8');
 const FAKE = new URL('./fake-client.mjs', import.meta.url).href;
@@ -64,14 +68,15 @@ const renderer = Vue.createRenderer({
   querySelector: () => body,
 });
 export const textOf = (target = body) => (target.tag === '#text' ? target.text : target.children.map(textOf).join(' ')).replace(/\s+/g, ' ').trim();
-const walk = (target) => [target, ...target.children.flatMap(walk)];
-export const buttons = () => walk(body).filter((n) => n.tag === 'button').map((n) => ({
+export const walk = (target) => [target, ...target.children.flatMap(walk)];
+export const buttons = (from = body) => walk(from).filter((n) => n.tag === 'button').map((n) => ({
   label: textOf(n) || n.props['aria-label'] || '',
   press: () => n.props.onClick({ target: n, currentTarget: n }),
 }));
-export const press = (label) => {
-  const found = buttons().filter((b) => b.label.includes(label));
-  if (found.length !== 1) throw new Error(`「${label}」のボタンが${found.length}個: ${buttons().map((b) => b.label).join(' / ')}`);
+export const press = (label, from = body) => {
+  const all = buttons(from);
+  const found = all.filter((b) => b.label.includes(label));
+  if (found.length !== 1) throw new Error(`「${label}」のボタンが${found.length}個: ${all.map((b) => b.label).join(' / ')}`);
   return found[0].press();
 };
 export const show = (component, props) => {
@@ -92,12 +97,14 @@ export async function openApp(routes, start) {
   await router.push(start);
   const app = renderer.createApp({ setup: () => ({ route: useRoute() }), render: shell });
   app.use(router);
-  app.mount(node('root'));
+  const root = node('root'); // body へ移さずに描いた中身は、ここに入る
+  app.mount(root);
   await settled();
   // いま表示している画面の中身。画面が作り直されれば、別のものが返る
   const screen = () => app._instance.subTree.component.subTree.component;
   return {
     router,
+    root,
     screen,
     state: () => screen().setupState,
     go: async (to) => { await router.push(to); await settled(); },

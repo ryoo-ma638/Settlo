@@ -41,6 +41,10 @@
       </template>
     </main>
 
+    <!-- 失敗などの知らせ。この画面は共通のシェルの外で開くので、ここにも置く。
+         下の欄（承認・下書き・定型文・入力）は高さが変わるため、そのすぐ上に出す -->
+    <div class="thread__toast"><GlobalToast inline /></div>
+
     <div v-if="canApprove" class="thread__approve">
       <p class="thread__approve-text">この支払いはあなたの承認待ちです。内容を確認したら、ここで承認・拒否できます。</p>
       <div class="thread__approve-btns">
@@ -163,6 +167,7 @@ import {
 } from 'firebase/firestore';
 import { computed } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import GlobalToast from '../components/GlobalToast.vue';
 import { ensureThread, resolveThreadForTx, postPaymentEventByTx } from '@/lib/thread';
 import { getUserName } from '@/lib/userName';
 import { groupReadLabel, lastReadMessageId } from '@/lib/readReceipt';
@@ -170,7 +175,7 @@ import { buildConditionalReplySuggestions, normalizeReplyConditions } from '@/li
 import { COUNTER_REVERT_TEXT } from '@/lib/settlement';
 import { decideSettlementApproval, settlementErrorMessage } from '@/lib/settlementApi';
 import { settlementFollowUps } from '@/lib/settlementEffects';
-import { showToast } from '@/lib/toast';
+import { showToast, hideToast, showLateFailure } from '@/lib/toast';
 import { httpsCallable } from 'firebase/functions';
 
 // クイック返信の定型文
@@ -332,18 +337,25 @@ const decideTx = async (decision) => {
   await settlementFollowUps(jobs);
   return result;
 };
+// 失敗を知らせる。別の画面へ移ったあとなら、何の件かを付ける
+const tellFailure = (title, message) => {
+  if (left) showLateFailure(label.value, title, '');
+  else showToast(message, 4000);
+};
 const approveTx = async () => {
   if (!txId || approving.value) return;
   approving.value = true;
+  hideToast();
   try { await decideTx('approved'); }
-  catch (e) { console.error('承認エラー:', e); showToast(settlementErrorMessage(e, '承認できませんでした。電波状況を確認してもう一度お試しください。'), 4000); }
+  catch (e) { console.error('承認エラー:', e); tellFailure('承認できませんでした', settlementErrorMessage(e, '承認できませんでした。電波状況を確認してもう一度お試しください。')); }
   finally { approving.value = false; }
 };
 const rejectTx = async () => {
   if (!txId || approving.value) return;
   approving.value = true;
+  hideToast();
   try { await decideTx('rejected'); }
-  catch (e) { console.error('拒否エラー:', e); showToast(settlementErrorMessage(e, '拒否できませんでした。電波状況を確認してもう一度お試しください。'), 4000); }
+  catch (e) { console.error('拒否エラー:', e); tellFailure('拒否できませんでした', settlementErrorMessage(e, '拒否できませんでした。電波状況を確認してもう一度お試しください。')); }
   finally { approving.value = false; }
 };
 
@@ -491,6 +503,7 @@ const send = async (preset) => {
   const text = (usePreset ? preset : draft.value).trim();
   if (!text || sending.value || !myUid) return;
   sending.value = true;
+  hideToast();
   if (!usePreset) draft.value = '';
   try {
     await addDoc(collection(db, 'threads', threadId, 'messages'), {
@@ -510,6 +523,8 @@ const send = async (preset) => {
   } catch (e) {
     console.error('メッセージ送信エラー:', e);
     if (!usePreset) draft.value = text; // 失敗時は入力を戻す
+    // ここへ来るのは権限が無いときなど。圏外では失敗にならず、つながるまで待ち続ける
+    tellFailure('送信できませんでした', '送信できませんでした。画面を開き直して、もう一度お試しください。');
   } finally {
     sending.value = false;
   }
@@ -521,6 +536,7 @@ const send = async (preset) => {
    100dvh固定だとPCで下48pxがはみ出て入力欄が切れるため 100% にする。 */
 .thread { display: flex; flex-direction: column; height: 100%; background: var(--c-bg); }
 .thread__body { flex: 1; overflow-y: auto; padding: 12px var(--pad) 16px; display: flex; flex-direction: column; gap: 10px; }
+.thread__toast { position: relative; flex: none; height: 0; z-index: 30; } /* 高さを取らず、上の会話に重ねて出す */
 .thread__hint { text-align: center; font-size: 12px; color: var(--c-text-faint); font-weight: var(--fw-medium); margin: 4px 0 10px; }
 .thread__empty { text-align: center; color: var(--c-text-faint); font-size: 14px; padding: 32px 0; }
 
