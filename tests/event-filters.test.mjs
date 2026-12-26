@@ -50,15 +50,22 @@ afterEach(() => {
   app?.unmount(); app = null;
   assert.deepEqual(externalCalls, [], '一覧・入口の操作でAPIや保存処理を呼ばない');
 });
-function mount() {
+// id を渡すと、そのイベントの画面として開く（画面はIDを開いたときに1回だけ読む）
+function mount({ id } = {}) {
   externalCalls.length = 0;
   for (const name of Object.keys(apiHandlers)) delete apiHandlers[name];
   delete routeParams.id;
   for (const key of Object.keys(routeQuery)) delete routeQuery[key];
   routeReplacements.length = 0;
   bindings.auth.currentUser = null;
+  if (id) {
+    routeParams.id = id;
+    for (const name of ['doc', 'collection', 'query', 'orderBy', 'where']) apiHandlers[name] = () => null;
+    apiHandlers.onSnapshot = () => () => {}; // 購読は始まるが、中身は各テストが入れる
+  }
   app = renderer.createApp({ render: () => Vue.h(Component) });
   app.mount({});
+  for (const name of Object.keys(apiHandlers)) delete apiHandlers[name];
   const state = app._instance.subTree.component.setupState;
   bindings.auth.currentUser = { uid: 'me' };
   state.myName = '確認用';
@@ -143,8 +150,7 @@ test('まとめて精算は未精算を既定表示にし、確定済みを切�
 });
 
 test('進行中に追加された取引だけを反映する前に確認を求める', async () => {
-  const state = mount();
-  routeParams.id = 'event-test';
+  const state = mount({ id: 'event-test' });
   state.eventData.participants = [
     { id: 'me', name: 'A' }, { id: 'B', name: 'B' }, { id: 'C', name: 'C' },
   ];
@@ -251,8 +257,7 @@ test('まとめて精算の詳細は計算元を閉じた状態で開く', () =>
 });
 
 test('精算前の詳細からも、保存前の確認画面へ進める', async () => {
-  const state = mount();
-  routeParams.id = 'event-test';
+  const state = mount({ id: 'event-test' });
   state.eventData.participants = [
     { id: 'me', name: 'A' }, { id: 'B', name: 'B' }, { id: 'C', name: 'C' },
   ];
@@ -423,9 +428,8 @@ test('警告からの移動は内側のスクロール領域だけを動かし�
 });
 
 test('再開は確認前に保存せず、確認後もイベントの終了状態だけを更新する', async () => {
-  const state = mount();
+  const state = mount({ id: 'event-test' });
   state.eventData.ended = true;
-  routeParams.id = 'event-test';
   const history = JSON.stringify(state.eventData.history);
   const updates = [];
   let finish;
@@ -455,9 +459,8 @@ test('再開は確認前に保存せず、確認後もイベントの終了状�
 });
 
 test('再開の保存が失敗したら終了済みを維持し、履歴・精算状態を変えない', async () => {
-  const state = mount();
+  const state = mount({ id: 'event-test' });
   state.eventData.ended = true;
-  routeParams.id = 'event-test';
   const before = JSON.stringify(state.eventData);
   apiHandlers.doc = () => 'event-ref';
   apiHandlers.updateDoc = async () => { throw new Error('offline'); };

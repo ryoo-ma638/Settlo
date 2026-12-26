@@ -153,7 +153,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, reactive } from 'vue';
+import { ref, computed, onMounted, onUnmounted, reactive } from 'vue';
 import { useRoute, useRouter } from 'vue-router'; 
 import { db, auth } from '@/firebase'; 
 import { doc, getDoc, updateDoc, collection, addDoc, serverTimestamp, query, where, getDocs, increment } from 'firebase/firestore';
@@ -170,10 +170,15 @@ import { COUNTER_REVERT_TEXT, fetchBatchTransactions } from '@/lib/settlement';
 import { decideSettlementApproval, settlementErrorMessage, makeRequestId } from '@/lib/settlementApi';
 import { settlementFollowUps } from '@/lib/settlementEffects';
 import { UNPAID_PATCH, REJECTED_PATCH, COMPLETED_PATCH, AWAITING_PATCH } from '@/lib/transactionPatch';
+import { normalizeStatus, OPEN } from '@/lib/eventStatus';
+import { showLateFailure } from '@/lib/toast';
 import { assertStandardPaymentAllowed, eventSettlementRouteOf, isEventSettlementReserved } from '@/lib/eventSettlementGuard';
 
 const route = useRoute();
 const router = useRouter(); 
+// この画面が受け持つ支払い（unpaid-… は自分が払う側、waiting-… は受け取る側）。開いたときに1回だけ決める。
+// あとから URL を見直すと、読み込んだ支払いと「払う・受け取る」の向きが食い違う。
+const pageId = String(route.params.id || '');
 const selectedItem = ref(null);
 const items = ref([]); 
 const loading = ref(true);
@@ -201,7 +206,13 @@ const modalState = reactive({
   showCancel: false, confirmText: 'OK', cancelText: 'キャンセル', onConfirm: null,
   withReason: false, reasonPlaceholder: ''
 });
+let left = false; // この画面を離れたか
+onUnmounted(() => { left = true; });
 const showModal = (options) => {
+  if (left) {
+    if (options.type === 'error') showLateFailure(items.value[0]?.itemName || '支払い', options.title, options.message);
+    return;
+  }
   Object.assign(modalState, { showCancel: false, confirmText: 'OK', cancelText: 'キャンセル', onConfirm: null, withReason: false, reasonPlaceholder: '', ...options, show: true });
 };
 const handleConfirmModal = (reason) => {
@@ -209,12 +220,9 @@ const handleConfirmModal = (reason) => {
   modalState.show = false;
 };
 
-const mode = computed(() => {
-  const id = route.params.id || '';
-  return id.includes('waiting') ? 'remind' : 'pay';
-});
+const mode = computed(() => (pageId.includes('waiting') ? 'remind' : 'pay'));
 
-const isBatch = computed(() => route.params.id?.includes('batch') || route.params.id === 'all' || route.params.id?.includes('event'));
+const isBatch = computed(() => pageId.includes('batch') || pageId === 'all' || pageId.includes('event'));
 const modeLabel = computed(() => {
   if (isSettleBatch.value && breakdownText.value) return mode.value === 'remind' ? '実際に受け取る金額' : '実際に支払う金額';
   return mode.value === 'remind' ? 'ご請求合計' : 'お支払い合計';
@@ -268,21 +276,18 @@ const lastRemindedText = computed(() => {
 const pageTitle = computed(() => {
   if (isSettleBatch.value) return 'まとめ精算の詳細';
   if (mode.value === 'remind') {
-    return route.params.id?.includes('event') ? 'イベントのまとめて受け取り' : (isBatch.value ? 'まとめて催促' : '催促の詳細');
+    return pageId.includes('event') ? 'イベントのまとめて受け取り' : (isBatch.value ? 'まとめて催促' : '催促の詳細');
   } else {
-    return route.params.id?.includes('event') ? 'イベントのまとめてお支払い' : (isBatch.value ? 'まとめてお支払い' : 'お支払いの詳細');
+    return pageId.includes('event') ? 'イベントのまとめてお支払い' : (isBatch.value ? 'まとめてお支払い' : 'お支払いの詳細');
   }
 });
 
-const transactionId = computed(() => {
-  const idParam = route.params.id || '';
-  return idParam.replace('waiting-', '').replace('unpaid-', '');
-});
+const transactionId = computed(() => pageId.replace('waiting-', '').replace('unpaid-', ''));
 
 // 🌟 まとめ精算（相殺つき）の詳細 … /payment-detail/waiting-batch-<batchId>
-const isSettleBatch = computed(() => (route.params.id || '').includes('batch-'));
+const isSettleBatch = computed(() => pageId.includes('batch-'));
 const settleBatchId = computed(() =>
-  (route.params.id || '').replace('waiting-', '').replace('unpaid-', '').replace('batch-', '')
+  pageId.replace('waiting-', '').replace('unpaid-', '').replace('batch-', '')
 );
 // まとめ詳細は「対象（main）の側」から見る画面。自分が払う側なら unpaid-、受け取る側なら waiting-。
 const openBatchDetail = () => {
@@ -296,9 +301,9 @@ const openBatchDetail = () => {
 // 同じ相手との逆向きの未決済（相殺できる分）の合計。イベントの精算サマリーは
 // 相殺後の金額を出すので、この画面の額面との差をここで説明する。
 const counterOpenTotal = ref(0);
-const isEventBatch = computed(() => (route.params.id || '').includes('event-'));
+const isEventBatch = computed(() => pageId.includes('event-'));
 const eventBatchId = computed(() =>
-  (route.params.id || '').replace('event-', '').replace('waiting-', '').replace('unpaid-', '')
+  pageId.replace('event-', '').replace('waiting-', '').replace('unpaid-', '')
 );
 
 onMounted(async () => {
@@ -470,6 +475,9 @@ const STATUS_PATCH = {
   awaiting_approval: AWAITING_PATCH,
 };
 
+const savedHere = new Set(); // この画面から書き込めた取引。途中で失敗したあとの、やり直しを通すため
+const STALE_MESSAGE = '支払いの状況が変わっています。画面を開き直して確認してください。';
+const saveErrorMessage = (error) => (error?.code === 'stale-payment' ? STALE_MESSAGE : '処理に失敗しました。電波状況を確認してもう一度お試しください。');
 // extraFor(it) を渡すと、状態の更新に項目を足せる（支払い報告の申請IDなど）
 const updateAllItems = async (status, extraFor = null) => {
   const patch = STATUS_PATCH[status];
@@ -482,8 +490,12 @@ const updateAllItems = async (status, extraFor = null) => {
     current.push({ id: snapshot.id, ...snapshot.data() });
   }
   current.forEach(assertStandardPaymentAllowed);
+  // 開いている間に相手が記録していたら止める。精算済みの分を確認待ちへ戻すと、二重払いにつながる
+  const canSave = (t) => normalizeStatus(t.status) === OPEN || (savedHere.has(t.id) && t.status === status);
+  if (!current.every(canSave)) throw Object.assign(new Error(STALE_MESSAGE), { code: 'stale-payment' });
   for (const it of items.value) {
     await updateDoc(doc(db, "transactions", it.id), { ...patch, ...(extraFor ? extraFor(it) : {}) });
+    savedHere.add(it.id);
   }
 };
 
@@ -677,7 +689,7 @@ const confirmCash = () => {
           });
         } catch (error) {
           console.error(error);
-          showModal({ type: 'error', title: 'エラー', message: '処理に失敗しました。電波状況を確認してもう一度お試しください。' });
+          showModal({ type: 'error', title: '記録できませんでした', message: saveErrorMessage(error) });
         } finally {
           submitting.value = false;
         }
@@ -708,7 +720,7 @@ const confirmCash = () => {
           });
         } catch (error) {
           console.error(error);
-          showModal({ type: 'error', title: 'エラー', message: '処理に失敗しました。電波状況を確認してもう一度お試しください。' });
+          showModal({ type: 'error', title: '記録できませんでした', message: saveErrorMessage(error) });
         } finally {
           submitting.value = false;
         }

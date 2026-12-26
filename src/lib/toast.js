@@ -9,3 +9,9 @@ export function showToast(msg, ms = 2200) {
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => { toastMsg.value = ''; }, ms);
 }
+
+// 保存の途中で別の画面へ移ったあとは、元の画面の案内は見えない。失敗したことだけを、何の件かを付けて短く知らせる。
+export function showLateFailure(subject, title, message) {
+  const what = title.endsWith('エラー') ? message.split('。')[0] : title;
+  showToast(`${subject}：${what}`, 6000);
+}

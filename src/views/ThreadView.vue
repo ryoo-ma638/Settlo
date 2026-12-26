@@ -244,11 +244,14 @@ const replyConflicts = computed(() => normalizeReplyConditions(replyConditions()
 
 const route = useRoute();
 const router = useRouter();
+// この画面が受け持つ会話と、開いたときに渡された内容。開いたときに1回だけ決める。
+// 読み込みの途中で別の会話へ移ったあとに URL を見直すと、移った先の一言をこの会話へ書いてしまう。
 const threadId = route.params.id;
-const label = ref(route.query.label || '取引の件');
-const otherUid = ref(route.query.other || '');
-const otherName = ref(route.query.otherName || '相手');
-const eventId = route.query.eventId || null;
+const opened = { ...route.query };
+const label = ref(opened.label || '取引の件');
+const otherUid = ref(opened.other || '');
+const otherName = ref(opened.otherName || '相手');
+const eventId = opened.eventId || null;
 
 const myUid = auth.currentUser?.uid || '';
 const myName = ref('メンバー'); // 実際の名前は onMounted で users から入れる
@@ -259,6 +262,7 @@ const loading = ref(true);
 const sending = ref(false);
 const scrollArea = ref(null);
 let unsub = null;
+let left = false; // この画面を離れたか
 
 // 自分のメッセージのうち、相手が読んだ最後の1件（そこに「既読」を出す＝1対1）
 const lastReadMineId = computed(() => lastReadMessageId(messages.value, myUid, otherUid.value));
@@ -271,7 +275,7 @@ const readLabel = (m) => {
 };
 
 // 承認待ちの取引（返信画面から承認/拒否できるように）
-const txId = route.query.tx || '';
+const txId = opened.tx || '';
 const txData = ref(null);
 
 let unsubTx = null;
@@ -361,7 +365,7 @@ onMounted(async () => {
       if (existing.exists()) {
         existingData = existing.data();
         const saved = existingData.subjectLabel;
-        if (saved && saved !== '取引の件' && (!route.query.label || route.query.label === '取引の件')) label.value = saved;
+        if (saved && saved !== '取引の件' && (!opened.label || opened.label === '取引の件')) label.value = saved;
         // チャット一覧から開いたときは相手UIDが渡ってこないので、参加者から補う
         // （空のまま ensureThread を呼ぶと participants が壊れ、相手の一覧から会話が消える）
         if (!otherUid.value) {
@@ -369,7 +373,7 @@ onMounted(async () => {
           if (found) otherUid.value = found;
         }
         const savedName = existingData.participantNames?.[otherUid.value];
-        if (savedName && (!route.query.otherName || otherName.value === '相手')) otherName.value = savedName;
+        if (savedName && (!opened.otherName || otherName.value === '相手')) otherName.value = savedName;
         // グループ判定
         if (existingData.type === 'payment' || (existingData.participants || []).length > 2) {
           isGroup.value = true;
@@ -384,9 +388,6 @@ onMounted(async () => {
     if (!isGroup.value && otherUid.value) {
       await ensureThread(threadId, { myUid, myName: myName.value, otherUid: otherUid.value, otherName: otherName.value, label: label.value, eventId });
     }
-    // この会話を開いたので自分の未読を0に
-    try { await updateDoc(doc(db, 'threads', threadId), { [`unread.${myUid}`]: 0 }); } catch (e) {}
-
     // グループチャット：紐づく取引を購読して進捗（誰が払ったか・X/Y）を出す。
     // 🌟 まとめて引かず、1件ずつ購読する。
     //    まとめて引くと、1件でも読めない取引があったときに全部返ってこなくなり、
@@ -425,18 +426,18 @@ onMounted(async () => {
     }
 
     // 最初の一言（お知らせに添えられたメッセージ）を種として1件目に置く（重複しないよう固定ID）
-    const seedText = route.query.seedText;
+    const seedText = opened.seedText;
     if (seedText) {
       const seedRef = doc(db, 'threads', threadId, 'messages', 'opening');
       const exists = await getDoc(seedRef);
       if (!exists.exists()) {
         await setDoc(seedRef, {
-          fromUid: route.query.seedFrom || otherUid.value,
-          fromName: route.query.seedFromName || otherName.value,
+          fromUid: opened.seedFrom || otherUid.value,
+          fromName: opened.seedFromName || otherName.value,
           text: seedText,
           suppressPush: true,
           createdAt: serverTimestamp(),
-          readBy: [route.query.seedFrom || otherUid.value],
+          readBy: [opened.seedFrom || otherUid.value],
         });
       }
     }
@@ -444,7 +445,10 @@ onMounted(async () => {
     const q = query(collection(db, 'threads', threadId, 'messages'), orderBy('createdAt', 'asc'));
     unsub = onSnapshot(q, (snap) => {
       messages.value = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      // 会話の中身が出たところで、自分の未読を0にする（読み込みの途中で離れたら、未読のまま残す）
+      const first = loading.value;
       loading.value = false;
+      if (first) updateDoc(doc(db, 'threads', threadId), { [`unread.${myUid}`]: 0 }).catch(() => {});
       scrollToBottom();
       // 相手のメッセージを既読にする（自分がまだ読んでいないもの）
       snap.docs.forEach((d) => {
@@ -454,13 +458,16 @@ onMounted(async () => {
         }
       });
     }, (e) => { console.error('スレッド購読エラー:', e); loading.value = false; });
+    // 読み込みの途中で離れていたら購読を残さない（見ていない会話が既読になるのを防ぐ）
+    if (left) stopListening();
   } catch (e) {
     console.error('スレッド初期化エラー:', e);
     loading.value = false;
   }
 });
 
-onUnmounted(() => { if (unsub) unsub(); if (unsubTx) unsubTx(); if (unsubPay) unsubPay(); });
+const stopListening = () => { if (unsub) unsub(); if (unsubTx) unsubTx(); if (unsubPay) unsubPay(); };
+onUnmounted(() => { left = true; stopListening(); });
 
 // この件の「支払いできる画面」へ。イベント詳細ではなく決済詳細（払う/受け取る画面）に飛ばす。
 const goToPayScreen = () => {

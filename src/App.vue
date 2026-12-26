@@ -5,8 +5,9 @@
   </div>
 
   <template v-else>
-    <!-- ログイン・チャットはシェル無しで全画面（LINE風にチャットへ集中） -->
-    <RouterView v-if="route.path === '/login' || route.path.startsWith('/thread')" />
+    <!-- ログイン・チャットはシェル無しで全画面（LINE風にチャットへ集中）。
+         key は、通知から別の会話へ直接移ったときに、前の会話のまま送らないため（下の RouterView と同じ） -->
+    <RouterView v-if="route.path === '/login' || route.path.startsWith('/thread')" :key="route.path" />
 
     <!-- ゲスト入場の直後：デモデータが届くまでホームを描かない（空っぽの ¥0 画面を見せない） -->
     <div v-else-if="preparingGuestDemo" class="app-loading">
@@ -19,7 +20,10 @@
     <div v-else class="app-shell">
       <AppHeader />
       <main class="app-main" ref="appMain">
-        <RouterView />
+        <!-- 同じ種類の画面へ直接移ったとき（イベントA→B など）も作り直す。
+             key が無いと、前の画面の中身のまま保存先だけが変わる。
+             ? より後ろ（入力画面の開閉など）だけの変化では作り直さない。 -->
+        <RouterView :key="route.path" />
       </main>
       <AppFooter />
       <OnboardingModal />

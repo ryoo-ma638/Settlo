@@ -97,6 +97,8 @@ export function decorateHistory(raw, txById = {}, { loaded = true } = {}) {
     status = DONE; // 負担者がいない＝精算する相手がいない
   } else if (txIds.length === 0) {
     status = DONE; // 古いデータで取引も無い＝精算対象なし
+  } else if (!txIds.some((id) => txById[id])) {
+    status = cached; // 内訳も取引も残っていない古い履歴は、保存してある印に従う
   } else {
     // shares が無い古い履歴は取引の状態から直接まとめる
     status = txIds.every((id) => normalizeStatus(txById[id]?.status) === DONE) ? DONE : OPEN;

@@ -49,16 +49,48 @@
 
           <template v-else>
             <div class="r-status unpaid">未精算の取引です</div>
+            <!-- 精算は人ごとに進める。ここでは取引を書き換えず、該当する1件の支払い画面へ送る -->
             <div class="payment-actions">
-              <p class="hint">この画面から決済を完了できます</p>
-              
-              <PayPayAction
-                v-if="myRole === 'payer' || myRole === 'debtor'"
-                :mode="myRole === 'payer' ? 'remind' : 'pay'"
-                :opponentUid="history.payerUid"
-              />
-              
-              <button class="method-btn cash" @click="handlePayment('cash')">{{ myRole === 'payer' ? '受け取りを記録する' : '支払いを記録する' }}</button>
+              <p v-if="!targets" class="hint">支払いの状況を読み込んでいます…</p>
+
+              <!-- 受け取る側：だれの分かを選ぶ -->
+              <template v-else-if="side === 'receive'">
+                <p class="hint">{{ open.length ? '受け取った人を選んで、1人分ずつ記録します' : '全員分の受け取りが済んでいます' }}</p>
+                <button v-for="t in open" :key="t.id" class="settle-row" @click="$emit('settle', t)">
+                  <span class="settle-who"><span class="settle-name">{{ t.name }}さん</span><span class="settle-state">{{ t.label }}</span></span>
+                  <span class="settle-amt">¥{{ t.amount.toLocaleString() }}</span>
+                  <svg class="settle-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                </button>
+                <div v-for="t in done" :key="t.id" class="settle-row settle-row--done">
+                  <span class="settle-who"><span class="settle-name">{{ t.name }}さん</span><span class="settle-state">{{ t.label }}</span></span>
+                  <span class="settle-amt">¥{{ t.amount.toLocaleString() }}</span>
+                </div>
+                <PayPayAction v-if="payable.length" mode="remind" :opponentUid="history.payerUid" />
+              </template>
+
+              <!-- 払う側：自分の分だけ -->
+              <template v-else-if="side === 'pay'">
+                <PayPayAction v-if="payable.length" mode="pay" :opponentUid="history.payerUid" />
+                <template v-for="t in open" :key="t.id">
+                  <template v-if="t.pending">
+                    <p class="hint">あなたの分 ¥{{ t.amount.toLocaleString() }}<br>{{ t.name }}さんの確認を待っています</p>
+                    <button class="method-btn sub" @click="$emit('settle', t)">申請した内容を見る</button>
+                  </template>
+                  <template v-else>
+                    <p class="hint">記録するのは、あなたの分 ¥{{ t.amount.toLocaleString() }} だけです<br>{{ t.name }}さんが確認すると精算済みになります</p>
+                    <button class="method-btn cash" @click="$emit('settle', t)">支払いを記録する</button>
+                  </template>
+                </template>
+                <p v-if="!open.length" class="hint">あなたの分は精算済みです</p>
+              </template>
+
+              <!-- 支払いの記録（取引）が残っていない古い立て替え。残高には関係しないので、履歴の印だけを変える -->
+              <template v-else-if="myRole === 'payer'">
+                <p class="hint">支払いの記録が残っていない、古い立て替えです</p>
+                <button class="method-btn cash" @click="$emit('complete', history.id)">履歴を精算済みにする</button>
+              </template>
+              <p v-else-if="myRole === 'debtor'" class="hint">あなたの支払いの記録が見つかりません。立て替えた人に確認してください</p>
+              <p v-else class="hint">この立て替えに、あなたが支払う・受け取る分はありません</p>
             </div>
           </template>
 
@@ -81,23 +113,26 @@
 </template>
 
 <script setup>
+import { computed } from 'vue';
 import PayPayAction from '../components/PayPayAction.vue';
 import GenreIcon from '../components/GenreIcon.vue';
 const props = defineProps({
   isOpen: Boolean,
   history: Object,
   myAmount: { type: Number, default: null }, // 閲覧者にとっての金額（払う/受け取る）
-  myRole: { type: String, default: 'none' }   // 'payer' | 'debtor' | 'none'
+  myRole: { type: String, default: 'none' },  // 'payer' | 'debtor' | 'none'
+  targets: { type: Array, default: null }     // 自分が進められる精算（lib/settleTargets.js の行）。読み込み中は null
 });
-const emit = defineEmits(['close', 'complete', 'edit', 'delete', 'revert']);
+defineEmits(['close', 'settle', 'complete', 'edit', 'delete', 'revert']);
+
+const side = computed(() => props.targets?.[0]?.side || '');
+const open = computed(() => (props.targets || []).filter((t) => !t.done));
+const done = computed(() => (props.targets || []).filter((t) => t.done));
+// PayPayの入口は、これから個別に払う・受け取る分があるときだけ出す（二重払いを防ぐ）
+const payable = computed(() => open.value.filter((t) => !t.pending && !t.reserved));
 
 // 割り勘方法を日本語で表示（生値 all/custom/item をそのまま出さない）
 const splitLabel = (t) => ({ all: '全員で均等', custom: '金額指定', item: '商品ごと' }[t] || t || '');
-
-const handlePayment = () => {
-  // 確認は親（EventDetails）側の統一モーダルで1回だけ行う
-  emit('complete', props.history.id);
-};
 </script>
 
 <style scoped>
@@ -195,6 +230,18 @@ const handlePayment = () => {
 .method-btn:active { transform: scale(0.96); box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
 .paypay { background-color: var(--c-paypay); color: white; }
 .cash { background-color: var(--c-brand); color: white; }
+.sub { background-color: var(--c-surface); color: var(--c-text-strong); border: 1px solid var(--c-line-strong); box-shadow: none; }
+
+/* 受け取る側の「だれの分か」の行 */
+.settle-row { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--c-line-strong); border-radius: 14px; background: var(--c-surface); color: var(--c-text); font-family: inherit; text-align: left; cursor: pointer; }
+.settle-row:active { background: var(--c-surface-2); }
+.settle-row--done { cursor: default; border-color: var(--c-line); opacity: 0.7; }
+.settle-row--done:active { background: var(--c-surface); }
+.settle-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.settle-name { font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
+.settle-state { font-size: 12px; font-weight: 700; color: var(--c-text-sub); }
+.settle-amt { font-size: 15px; font-weight: 900; color: var(--c-ink); white-space: nowrap; }
+.settle-arrow { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--c-text-sub); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .action-btn { width: 100%; padding: 16px; border-radius: 16px; border: none; font-weight: 900; font-size: 15px; cursor: pointer; background: var(--c-line-bold); color: var(--c-text-strong); margin-top: 10px; transition: 0.2s; }
 .action-btn:active { transform: scale(0.96); }
 
