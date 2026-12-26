@@ -13,7 +13,7 @@ const profileSource = readFileSync(new URL('../../src/views/EditProfileView.vue'
 test('イベント詳細から実AddPaymentModalへ複数保存に必要な値を渡し、単枚submitを維持する', () => {
   const block = eventSource.match(/<AddPaymentModal[\s\S]*?\/>/)?.[0] || '';
   for (const expected of [
-    ':eventId="route.params.id || \'\'"',
+    ':eventId="pageEventId"',
     ':eventName="eventData.name || \'\'"',
     // 終了は人ごと。全員が終えていなくても、自分が終えていれば登録させない
     ':eventEnded="endedForMe === true"',

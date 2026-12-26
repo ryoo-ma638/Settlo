@@ -300,7 +300,7 @@
         </div>
       </div>
 
-      <ReceiptPaymentModal :isOpen="modals.historyDetail" :history="selectedHistory" :myAmount="selectedMyAmount" :myRole="selectedMyRole" @close="modals.historyDetail = false" @complete="markAsCompleted" @edit="openEditPayment" @delete="deletePayment" @revert="revertSettlement" />
+      <ReceiptPaymentModal :isOpen="modals.historyDetail" :history="selectedHistory" :myAmount="selectedMyAmount" :myRole="selectedMyRole" :targets="selectedTargets" @close="modals.historyDetail = false" @settle="openSettleTarget" @complete="markAsCompleted" @edit="openEditPayment" @delete="deletePayment" @revert="revertSettlement" />
 
       <div v-if="modals.summaryDetail && selectedSummary" class="modal-overlay" @click.self="modals.summaryDetail = false">
         <div class="modal-content settlement-detail-modal slide-up">
@@ -388,7 +388,7 @@
       <InviteModal
         :isOpen="modals.invite"
         :eventCode="eventData.invitationCode"
-        :eventId="route.params.id"
+        :eventId="pageEventId"
         :eventName="eventData.name"
         :myName="myName"
         :participantUids="eventData.participants.map(p => p.id)"
@@ -396,7 +396,7 @@
       />
       <AddPaymentModal
         :isOpen="modals.addPayment"
-        :eventId="route.params.id || ''"
+        :eventId="pageEventId"
         :eventName="eventData.name || ''"
         :eventEnded="endedForMe === true"
         :participants="eventData.participants"
@@ -444,16 +444,18 @@ const getUserInfo = async (uid) => {
 import { ref, computed, watch, onMounted, onUnmounted, reactive, nextTick } from 'vue'; // 🌟 reactiveを追加
 import { useRoute, useRouter } from 'vue-router';
 import { formatDate } from '@/lib/format';
-import { ensurePaymentThread, postPaymentEvent, postPaymentEventByTx, resolvePaymentThreadByTx, retirePaymentThread } from '@/lib/thread';
+import { ensurePaymentThread, postPaymentEvent, postPaymentEventByTx, retirePaymentThread } from '@/lib/thread';
 import { getMyName } from '@/lib/userName';
 import { eventEndState, endByMe } from '@/lib/eventEnd';
 import { payerNameOf as payerNameFrom } from '@/lib/payerName.js';
 import { markTrailDone } from '@/lib/trailProgressSignal.js';
 import { publishPaymentAddedNotifications } from '@/lib/paymentAddedNotifications.js';
-import { UNPAID_PATCH, COMPLETED_PATCH } from '@/lib/transactionPatch';
+import { UNPAID_PATCH } from '@/lib/transactionPatch';
+import { settleTargetsOf } from '@/lib/settleTargets';
 import PayPayAction from '@/components/PayPayAction.vue';
 import { useEventActionContext } from '@/composables/useEventActionContext';
 import { buildEventNetSettlement } from '@/lib/eventNetSettlement';
+import { showLateFailure } from '@/lib/toast';
 import { eventExitState, myOutstanding } from '@/lib/eventMembership';
 
 import AddPaymentModal from '@/components/AddPaymentModal.vue';
@@ -467,6 +469,10 @@ import UserAvatar from '@/components/UserAvatar.vue';
 // 🌟 どこからでも呼べる美しいアラートの準備
 const alertState = reactive({ show: false, type: 'info', title: '', message: '', showCancel: false, confirmText: 'OK', cancelText: 'キャンセル', onConfirm: null, withReason: false, reasonPlaceholder: '' });
 const showAlert = (type, title, message) => {
+  if (left) {
+    if (type === 'error') showLateFailure(eventData.value.name || 'イベント', title, message);
+    return;
+  }
   Object.assign(alertState, { type, title, message, showCancel: false, confirmText: 'OK', cancelText: 'キャンセル', onConfirm: null, withReason: false, show: true });
 };
 // 🌟 はい／いいえ の確認ダイアログ（誤操作防止）
@@ -523,6 +529,9 @@ import { decorateHistory, settlementProgressOf, outstandingTotalOf, plainShares,
 // ==========================================
 const route = useRoute();
 const router = useRouter();
+// この画面が受け持つイベント。開いたときに1回だけ決める。
+// 保存のたびに URL を見ると、処理の途中で別の画面へ移ったとき、移った先のイベントへ書いてしまう。
+const pageEventId = String(route.params.id || '');
 const timelineSection = ref(null);
 // 🌟 自分の表示名は実データ（users/{uid}.name）から取得する
 const myName = ref('');
@@ -546,7 +555,7 @@ const saveEventEdit = async () => {
   const oldName = eventData.value.name;
   const oldTag = eventData.value.tag;
   try {
-    await updateDoc(doc(db, 'events', route.params.id), { name, tag: editTag.value });
+    await updateDoc(doc(db, 'events', pageEventId), { name, tag: editTag.value });
     // 🌟 変更を参加者へ通知（差分つき）
     const changes = [];
     if (oldName !== name) changes.push(`イベント名: ${oldName} → ${name}`);
@@ -629,7 +638,7 @@ const leaveEvent = () => {
     async () => {
       leaving.value = true;
       try {
-        const eventId = route.params.id;
+        const eventId = pageEventId;
         await updateDoc(doc(db, 'events', eventId), { participants: arrayRemove(myUid) });
         // 残る人へ知らせる。黙って消えると、立て替えの相手が分からなくなるため。
         const others = (eventData.value.participants || [])
@@ -663,7 +672,7 @@ const removeParticipant = (p) => {
   }
   showConfirm('参加者を外す', `${p.name} さんをこのイベントから外しますか？`, async () => {
     try {
-      await updateDoc(doc(db, 'events', route.params.id), { participants: arrayRemove(p.id) });
+      await updateDoc(doc(db, 'events', pageEventId), { participants: arrayRemove(p.id) });
       // 外された本人にお知らせを届ける（自分の画面からイベントが消えるため）
       await notifyParticipants([p.id], {
         type: 'event_member_removed',
@@ -712,6 +721,7 @@ const resetEventData = () => {
   historyLoaded.value = false;
   txById.value = {};
   txLoaded.value = false;
+  txSynced.value = false;
 };
 const blockView = (state) => {
   if (viewState.value === state) return;
@@ -741,7 +751,7 @@ const toggleLock = async () => {
   if (!isLeader.value) return;
   const next = !eventData.value.locked;
   try {
-    await updateDoc(doc(db, 'events', route.params.id), { locked: next });
+    await updateDoc(doc(db, 'events', pageEventId), { locked: next });
     showToast(next ? '承認制にしました' : '承認制をやめました');
   } catch (e) {
     console.error('承認制の切り替えエラー:', e);
@@ -879,6 +889,18 @@ const openHistoryDetail = (h) => {
   }
   modals.value.historyDetail = true;
 };
+// 明細から進められる精算（1件ずつ）。取引を購読しているので、開いている間に状態が変われば行も変わる
+// （端末に残っていた一部だけが先に届くことがある。全部そろうまでは「記録が無い」と出さない）
+const selectedTargets = computed(() => {
+  const targets = settleTargetsOf(selectedHistory.value, txById.value, auth.currentUser?.uid, eventData.value.participants);
+  return targets.length || txSynced.value ? targets : null;
+});
+// 選んだ1件の支払い画面へ送る。記録・相手の確認・お知らせはその画面が受け持つ
+const openSettleTarget = (target) => {
+  if (target.reserved) { explainLockedHistory(); return; }
+  modals.value.historyDetail = false;
+  router.push(target.path);
+};
 const openSummaryDetail = (s) => {
   selectedSummary.value = s;
   showSummarySources.value = false;
@@ -968,7 +990,7 @@ const notifyParticipants = async (uids, notifData) => {
         toUserId: uid,
         fromUserId: myUid || 'unknown',
         fromUserName: fromName,
-        eventId: route.params.id,
+        eventId: pageEventId,
         isRead: false,
         createdAt: serverTimestamp(),
         ...notifData, // type / itemName / amount / changes / eventName など
@@ -983,7 +1005,7 @@ const deletePayment = (h) => {
   modals.value.historyDetail = false; // 詳細シートを先に閉じて、確認を1つだけにする
   showConfirm('支払いを削除', `「${h.itemName}」（¥${(Number(h.amount) || 0).toLocaleString()}）を削除しますか？\nこの削除は相手にも通知されます。元に戻すには相手の確認が必要です。`, async (reason) => {
     try {
-      const eventId = route.params.id;
+      const eventId = pageEventId;
       const myUid = auth.currentUser?.uid;
       const involved = eventData.value.participants.map(p => p.id);
       // 削除前に取引の中身を控える（復元用）
@@ -1039,53 +1061,33 @@ const deletePayment = (h) => {
 // ==========================================
 // 🌟 4. Firestore データベース操作
 // ==========================================
-// 決済完了の入口（詳細シートを閉じて、綺麗な確認を1つだけ出す）
+// 支払いの記録（取引）が残っていない古い立て替えの履歴を、精算済みにする。
+// 取引が1件でも残っていれば、ここではまとめて完了にしない（1人ずつ、支払いの詳細画面で記録する）。
 const markAsCompleted = (id) => {
   const hist = eventData.value.history.find(h => h.id === id);
+  if (!hist) return;
   if (historyUsesNetSettlement(hist)) { explainLockedHistory(); return; }
+  const hasTransactions = !txSynced.value || (hist.transactionIds || []).some((tid) => txById.value[tid]);
+  if (hasTransactions || !isMyPayment(hist)) {
+    showAlert('info', 'まとめて完了にはできません', '立て替えた人が、受け取った相手を選んで1人分ずつ記録してください。');
+    return;
+  }
   modals.value.historyDetail = false;
   showConfirm(
-    '決済を完了しますか？',
-    `「${hist?.itemName || '決済'}」を完了として記録します。\n間違えたときは、この決済の詳細から「未精算に戻す」で戻せます。`,
-    () => doMarkAsCompleted(id),
-    { confirmText: '完了する', cancelText: 'やめる' }
+    '履歴を精算済みにしますか？',
+    `「${hist.itemName || '決済'}」の履歴を精算済みにします。\n間違えたときは、この決済の詳細から「未精算に戻す」で戻せます。`,
+    () => doMarkAsCompleted(hist),
+    { confirmText: '精算済みにする', cancelText: 'やめる' }
   );
 };
 
-const doMarkAsCompleted = async (id) => {
-  if (moneyBusy.value) return; // 🌟 連打で完了処理・ゴミ箱記録が重複するのを防ぐ
+const doMarkAsCompleted = async (hist) => {
+  if (moneyBusy.value) return; // 🌟 連打で重ねて書き込まない
   moneyBusy.value = true;
   try {
-    const eventId = route.params.id || "test-event-1";
-    const myUid = auth.currentUser?.uid;
-    const hist = eventData.value.history.find(h => h.id === id);
-    const txIds = hist?.transactionIds || [];
-    const myNm = myName.value || '立替者';
-    // 🌟 相手ごとのまとめ精算で承認待ちの支払いが含まれていれば、ここからは完了にしない。
-    //    確定はまとめ精算の承認で行う（ルール側でも、承認待ちのまとめ精算の取引は画面から書けない）。
-    for (const tid of txIds) {
-      const snap = await getDoc(doc(db, "transactions", tid));
-      const t = snap.exists() ? snap.data() : null;
-      if (t && (t.status || 'unpaid') === 'awaiting_approval' && t.settlementBatch) {
-        showAlert('info', 'まとめ精算の承認待ちです', 'この決済には、相手ごとのまとめ精算で承認待ちの支払いが含まれています。承認または差し戻しのあとに、もう一度お試しください。');
-        return;
-      }
-    }
-    // 🌟 紐づく取引(transactions)を完了にする（履歴/サマリーのstatusはここから導出される）
-    for (const tid of txIds) {
-      await updateDoc(doc(db, "transactions", tid), { ...COMPLETED_PATCH });
-      await postPaymentEventByTx(tid, { text: `${myNm}さんが精算済みにしました`, kind: 'completed', actorUid: myUid });
-    }
-    // 全員完了ならグループチャットを片付ける
-    if (txIds[0]) await resolvePaymentThreadByTx(txIds[0]);
-    // 履歴ドキュメントのstatusもキャッシュとして更新
-    await updateDoc(doc(db, "events", eventId, "history", id), { status: 'completed' });
-    if (hist) hist.status = 'completed'; // ローカルにも即反映
-
-    // 完了した決済は「精算済み」として履歴に残る。間違えたときは決済の詳細から
-    // 「未精算に戻す」で戻せる（ゴミ箱には入れない）。
-    modals.value.historyDetail = false;
-    showToast('決済を完了しました（決済の詳細から未精算に戻せます）');
+    await updateDoc(doc(db, "events", pageEventId, "history", hist.id), { status: 'completed' });
+    hist.status = 'completed'; // ローカルにも即反映
+    showToast('精算済みにしました');
   } catch (error) {
     console.error("更新エラー:", error);
     showAlert('error', '更新エラー', '決済の更新に失敗しました。電波状況を確認してください。');
@@ -1109,10 +1111,11 @@ const doRevertSettlement = async (hist) => {
   if (moneyBusy.value || !hist) return;
   moneyBusy.value = true;
   try {
-    const eventId = route.params.id || "test-event-1";
+    const eventId = pageEventId;
     const myUid = auth.currentUser?.uid;
     const myNm = myName.value || '立替者';
-    const txIds = hist.transactionIds || [];
+    // 取引が消えている古い立て替えは、履歴の印だけを戻す（無い取引への書き込みで全体が止まるのを防ぐ）
+    const txIds = (hist.transactionIds || []).filter((tid) => !txSynced.value || txById.value[tid]);
     for (const tid of txIds) {
       // 未精算に戻すので、通常精算の差し引き記録（相殺の内訳）も消す。
       // 立替者本人が取り消す操作で、相手との食い違いではないため確認の印は付けない。
@@ -1150,7 +1153,7 @@ const addHistory = async (newPayment) => {
   if (moneyBusy.value) return; // 🌟 連打で取引が二重作成されるのを防ぐ
   moneyBusy.value = true;
   try {
-    const eventId = route.params.id || "test-event-1";
+    const eventId = pageEventId;
     const myUid = auth.currentUser?.uid;
     if (!myUid) throw new Error("ログインセッションが切れています");
 
@@ -1346,6 +1349,7 @@ const addHistory = async (newPayment) => {
 
 // リアルタイム監視
 // Firestore リスナーの購読解除用（onUnmounted / 削除時に解除）
+let left = false; // この画面を離れたか
 let unsubEvent = null;
 let unsubHistory = null;
 let unsubTx = null;
@@ -1356,6 +1360,7 @@ const rawHistory = ref([]);
 const historyLoaded = ref(false);
 const txById = ref({});
 const txLoaded = ref(false);
+const txSynced = ref(false); // 端末の控えだけでなく、サーバーの返事まで届いたか
 const settlementPlan = ref(null);
 const settlementLegs = ref([]);
 const settlementPlanLoaded = ref(false);
@@ -1564,7 +1569,7 @@ const startNetSettlement = () => {
     async () => {
       settlementBusy.value = true;
       try {
-        const result = await callNetSettlement({ action: 'start', eventId: route.params.id, requestId: requestId() });
+        const result = await callNetSettlement({ action: 'start', eventId: pageEventId, requestId: requestId() });
         subscribeSettlementPlan(result.planId);
         markTrailDone('settle'); // お試しの案内へ「やってみた」と伝える
         showToast(result.alreadyActive ? '進行中のまとめて精算を表示します' : 'まとめて精算を開始しました');
@@ -1734,8 +1739,8 @@ onMounted(async () => {
     } catch (e) { myName.value = await getMyName(); }
   }
 
-  const eventId = route.params.id;
-  if (!eventId) return;
+  const eventId = pageEventId;
+  if (!eventId || left) return; // 名前を読んでいる間に離れていたら、購読を始めない
 
   // 遅いだけのときは「権限なし」にせず、案内だけ出す（8秒）
   if (slowTimer) clearTimeout(slowTimer);
@@ -1818,7 +1823,7 @@ onMounted(async () => {
   //    お知らせからの承認や、相手の端末での完了が画面に反映されず、
   //    「未払いと出ているのに、押すと対象が見つからない」状態になっていた。
   //    複合インデックスを避けるため eventId の単一条件で取得し、絞り込みはJS側で行う。
-  unsubTx = onSnapshot(query(collection(db, "transactions"), where("eventId", "==", eventId)), (snap) => {
+  unsubTx = onSnapshot(query(collection(db, "transactions"), where("eventId", "==", eventId)), { includeMetadataChanges: true }, (snap) => {
     const map = {};
     snap.forEach((d) => {
       const t = d.data();
@@ -1832,10 +1837,12 @@ onMounted(async () => {
         historyId: t.historyId || null,
         syntheticSettlement: !!t.syntheticSettlement,
         eventSettlementPlanId: t.eventSettlementPlanId || null,
+        settlementBatch: t.settlementBatch || null,
       };
     });
     txById.value = map;
     txLoaded.value = true;
+    if (!snap.metadata?.fromCache) txSynced.value = true;
   }, (err) => {
     if (err?.code === 'permission-denied') { if (viewState.value === EVENT_VIEW.READY) blockView(EVENT_VIEW.DENIED); return; }
     console.error("取引監視エラー:", err);
@@ -1884,12 +1891,12 @@ const unsubscribeAll = () => {
   if (unsubTx) { unsubTx(); unsubTx = null; }
   clearSettlementSubscriptions();
 };
-onUnmounted(unsubscribeAll);
+onUnmounted(() => { left = true; unsubscribeAll(); });
 onUnmounted(() => { if (slowTimer) clearTimeout(slowTimer); });
 onUnmounted(() => setPaymentAvailability(null));
 
 const deleteEventCompletely = async (reason) => {
-  const eventId = route.params.id;
+  const eventId = pageEventId;
   const myUid = auth.currentUser?.uid;
   if (!eventId || !myUid) { router.push('/'); return; }
   // 画面を離れるのでリスナーを解除
@@ -1946,7 +1953,7 @@ const handleEndEvent = () => {
         const { endedBy, endsEvent, notify } = endByMe(eventData.value, me);
         const patch = { endedBy };
         if (endsEvent) { patch.ended = true; patch.endedAt = serverTimestamp(); }
-        await updateDoc(doc(db, 'events', route.params.id), patch);
+        await updateDoc(doc(db, 'events', pageEventId), patch);
         eventData.value.endedBy = endedBy;
         if (endsEvent) eventData.value.ended = true;
         // お金は動かないので、知らせは確定のあとで出す（失敗しても終了は取り消さない）
@@ -1955,7 +1962,7 @@ const handleEndEvent = () => {
           for (const to of notify) {
             await addDoc(collection(db, 'notifications'), {
               toUserId: to, type: 'event_end_request',
-              eventId: route.params.id, eventName: eventData.value.name || 'イベント',
+              eventId: pageEventId, eventName: eventData.value.name || 'イベント',
               fromUserId: me, fromUserName: myName,
               isRead: false, createdAt: serverTimestamp(),
             });
@@ -1981,7 +1988,7 @@ const handleReopenEvent = () => {
       if (!eventData.value.ended || reopening.value) return;
       reopening.value = true;
       try {
-        await updateDoc(doc(db, 'events', route.params.id), { ended: false, endedAt: null });
+        await updateDoc(doc(db, 'events', pageEventId), { ended: false, endedAt: null });
         eventData.value.ended = false;
         showToast('イベントを再開しました');
       } catch (e) {

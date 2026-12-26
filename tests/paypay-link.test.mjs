@@ -187,6 +187,7 @@ for (const [role, mode] of [['payer', 'remind'], ['debtor', 'pay'], ['none', nul
     const context = {};
     await renderToString(h(Receipt, {
       isOpen: true, myRole: role,
+      targets: mode ? [{ id: 't', side: role === 'payer' ? 'receive' : 'pay', name: '相手', amount: 3000, label: '', path: '' }] : [],
       history: { id: 'h', status: 'unpaid', amount: 3000, payerUid: 'creditor', paidById: 'wrong-debtor' },
     }), context);
     const html = context.teleports.body;
