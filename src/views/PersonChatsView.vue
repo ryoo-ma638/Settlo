@@ -45,6 +45,7 @@ import { db, auth } from '@/firebase';
 import { collection, query, where, onSnapshot, doc, updateDoc, arrayUnion } from 'firebase/firestore';
 import PageHeader from '../components/PageHeader.vue';
 import { isSelfName } from '@/lib/selfName';
+import { unknownEmptyWatcher } from '@/lib/failureReason';
 
 const route = useRoute();
 const router = useRouter();
@@ -103,9 +104,9 @@ const subscribe = () => {
   threads.value = [];
   if (!myUid || !otherUidParam) { loadError.value = 'ログイン状態を確認して、開き直してください。'; loading.value = false; return; }
   const q = query(collection(db, 'threads'), where('participants', 'array-contains', myUid));
-  unsub = onSnapshot(q, (snap) => {
+  const isUnknown = unknownEmptyWatcher();
+  unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
     if (version !== subscriptionVersion) return;
-    loadError.value = '';
     const list = [];
     snap.docs.forEach((d) => {
       const t = { id: d.id, ...d.data() };
@@ -119,6 +120,7 @@ const subscribe = () => {
     // 新しい順（複合インデックス不要にするためクライアント側で並べ替え）
     list.sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0));
     threads.value = list;
+    loadError.value = isUnknown(snap, list.length === 0) ? 'この相手との相談を読み込めていません。通信できているか確かめて、もう一度お試しください。' : '';
     loading.value = false;
   }, () => {
     if (version !== subscriptionVersion) return;
@@ -155,7 +157,7 @@ onUnmounted(() => { subscriptionVersion++; if (unsub) unsub(); });
   background: var(--c-danger); color: #fff; font-size: 11px; font-weight: var(--fw-black);
   display: flex; align-items: center; justify-content: center;
 }
-.pchats__empty { text-align: center; color: var(--c-text-faint); font-size: 14px; padding: 40px 0; }
+.pchats__empty { text-align: center; color: var(--c-text-faint); font-size: 14px; padding: 40px 24px; }
 .pchats__action-error { margin: 0; padding: 10px var(--pad); border-bottom: 1px solid var(--c-line); color: var(--c-danger); background: var(--c-surface); font-size: 13px; line-height: 1.6; }
 .retry-button { margin-top: 12px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--c-line); border-radius: 8px; background: var(--c-surface); color: var(--c-brand); font: inherit; cursor: pointer; }
 </style>

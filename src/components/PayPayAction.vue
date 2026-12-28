@@ -48,6 +48,7 @@
   import { doc, getDoc, updateDoc } from 'firebase/firestore';
   import { onAuthStateChanged } from 'firebase/auth';
   import BaseModal from './BaseModal.vue'; // ✨ 統一モーダルをインポート
+  import { failureReason } from '@/lib/failureReason';
   
   const props = defineProps({
     mode: String, // 'remind' or 'pay'
@@ -178,7 +179,7 @@
     } catch (error) {
       if (!stillCurrent()) return;
       console.error("リンク保存エラー:", error);
-      showAlert('error', '保存失敗', 'データベースへの保存に失敗しました。電波状況を確認してください。');
+      showAlert('error', '保存できませんでした', failureReason(error));
     } finally {
       if (stillCurrent()) saving.value = false;
     }

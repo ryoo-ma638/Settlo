@@ -10,7 +10,7 @@
       </span>
       <div class="guide__titles">
         <p class="guide__title">お支払いアシスタント</p>
-        <p class="guide__sub">{{ actions.length ? '次にやることがあります' : 'いまやることはありません' }}</p>
+        <p class="guide__sub">{{ subText }}</p>
       </div>
     </div>
 
@@ -29,19 +29,26 @@
         {{ expanded ? '最初の3件だけ表示' : `ほか ${actions.length - 3} 件を表示` }}
       </button>
     </div>
-    <p v-else class="guide__done">すべて精算できています。いい感じです。</p>
+    <p v-if="state === 'failed'" class="guide__done" role="alert">{{ actions.length ? 'ほかにやることがあるかを' : 'やることを' }}読み込めていません。通信できているか確かめて、画面を開き直してください。</p>
+    <p v-else-if="state === 'ready' && !actions.length" class="guide__done">すべて精算できています。いい感じです。</p>
   </section>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue';
 // actions: [{ kind: 'approve'|'pay'|'remind', text, cta, to }]
-const props = defineProps({ actions: { type: Array, default: () => [] } });
+// state: 'loading' / 'failed' / 'ready'。読み込めていないのに「やることはありません」と出さない
+const props = defineProps({ actions: { type: Array, default: () => [] }, state: { type: String, default: 'ready' } });
 defineEmits(['navigate']); // アクションを押して遷移したら親（パネル）を閉じる
 
 // 最初は3件だけ。押すと残りも開いて、そのまま操作できる。
 const expanded = ref(false);
 const shownActions = computed(() => (expanded.value ? props.actions : props.actions.slice(0, 3)));
+
+const subText = computed(() => {
+  if (props.actions.length) return '次にやることがあります';
+  return { loading: '読み込み中…', failed: '読み込めていません' }[props.state] || 'いまやることはありません';
+});
 </script>
 
 <style scoped>

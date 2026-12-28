@@ -58,6 +58,7 @@
   import { makeBatchId } from '@/lib/settlement';
   import { submitSettlementBatch, settlementErrorMessage } from '@/lib/settlementApi';
   import { settlementFollowUps } from '@/lib/settlementEffects';
+  import { isUnknownEmpty } from '@/lib/failureReason';
   import { batchBreakdownText } from '@/lib/format';
   import { showToast } from '@/lib/toast';
 
@@ -147,6 +148,8 @@
             s1.forEach((d) => { const t = d.data(); if (t.paidById === friendUid && open(t)) rows.set(d.id, t); });
             const s2 = await getDocs(query(collection(db, "transactions"), where("paidById", "==", myUid)));
             s2.forEach((d) => { const t = d.data(); if (t.paidToId === friendUid && open(t)) rows.set(d.id, t); });
+            // つながらないときは0件で返る。一部だけで合計を出したり「対象がありません」と言い切ったりしない
+            if (isUnknownEmpty(s1) || isUnknownEmpty(s2)) throw new Error('通信できていないため、対象が分からない');
             ids = [...rows.keys()];
             const payerUid = isRemind.value ? friendUid : myUid;
             const main = [], offset = [];

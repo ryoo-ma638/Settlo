@@ -26,6 +26,7 @@ const io = await import(mockUrl);
 const { descriptor } = parse(readFileSync(new URL('../src/components/PayPayAction.vue', import.meta.url), 'utf8'));
 const source = compileScript(descriptor, { id: 'paypay-link-test' }).content
   .replace(/from ['"]vue['"]/g, `from ${JSON.stringify(import.meta.resolve('vue'))}`)
+  .replace(/from ['"]@\/lib\/(paypayLink|failureReason)['"]/g, (_, name) => `from ${JSON.stringify(new URL(`../src/lib/${name}.js`, import.meta.url).href)}`)
   .replace(/from ['"](?:@\/firebase|firebase\/firestore|firebase\/auth|\.\/BaseModal\.vue)['"]/g, `from ${JSON.stringify(mockUrl)}`);
 const Component = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
 Component.render = () => null;
@@ -144,7 +145,7 @@ test('保存失敗後は入力を残し、保存済みの表示を変えず再�
   assert.equal(state.inputLink, LINK_B);
   assert.equal(state.isEditingLink, true);
   assert.equal(state.saving, false);
-  assert.equal(state.alertState.title, '保存失敗');
+  assert.equal(state.alertState.title, '保存できませんでした');
 });
 test('画面を閉じた後の遅い応答を反映しない', async () => {
   mount(); const old = io.reads.find(r => r.uid === 'a');
@@ -180,6 +181,7 @@ export default { props: ['mode', 'opponentUid'], render() {
 const receipt = parse(readFileSync(new URL('../src/components/ReceiptPaymentModal.vue', import.meta.url), 'utf8'));
 const receiptSource = compileScript(receipt.descriptor, { id: 'receipt-link-test', inlineTemplate: true }).content
   .replace(/from ['"]vue['"]/g, `from ${JSON.stringify(import.meta.resolve('vue'))}`)
+  .replace(/from ['"]@\/lib\/(paypayLink|failureReason)['"]/g, (_, name) => `from ${JSON.stringify(new URL(`../src/lib/${name}.js`, import.meta.url).href)}`)
   .replace(/from ['"]\.\.\/components\/(?:PayPayAction|GenreIcon)\.vue['"]/g, `from ${JSON.stringify(childUrl)}`);
 const Receipt = (await import('data:text/javascript;base64,' + Buffer.from(receiptSource).toString('base64'))).default;
 for (const [role, mode] of [['payer', 'remind'], ['debtor', 'pay'], ['none', null]]) {

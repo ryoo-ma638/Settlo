@@ -105,6 +105,7 @@ import PageHeader from '@/components/PageHeader.vue';
 import GenreIcon from '@/components/GenreIcon.vue';
 import { getMyName } from '@/lib/userName';
 import { showToast } from '@/lib/toast';
+import { failureReason } from '@/lib/failureReason';
 
 const route = useRoute();
 const router = useRouter();
@@ -177,7 +178,7 @@ const createEvent = async () => {
     router.push('/');
   } catch (error) {
     console.error('❌ 作成失敗:', error);
-    showModal({ type: 'error', title: 'エラー', message: 'イベントの作成に失敗しました。電波状況を確認してください。' });
+    showModal({ type: 'error', title: 'イベントを作れませんでした', message: failureReason(error) });
   } finally {
     loading.value = false;
   }
@@ -222,7 +223,7 @@ const joinEvent = async () => {
     showModal({ type: 'success', title: '参加完了', message: `「${data.eventName}」に参加しました！`, onConfirm: () => router.push(`/event/${data.eventId}`) });
   } catch (e) {
     console.error("参加エラー:", e);
-    showModal({ type: 'error', title: 'エラー', message: '参加に失敗しました。電波状況を確認してください。' });
+    showModal({ type: 'error', title: '参加できませんでした', message: failureReason(e) });
   } finally {
     loading.value = false;
   }

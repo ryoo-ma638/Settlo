@@ -25,11 +25,12 @@
       <p class="hint">{{ tabHint }}</p>
       <p v-if="loadError" class="load-error" role="alert">{{ loadError }}</p>
       <p v-if="actionError" class="load-error" role="alert">{{ actionError }}</p>
+      <div v-if="notLoadedText" class="empty" role="alert">{{ notLoadedText }}</div>
 
       <!-- 消したお知らせ -->
       <div v-if="tab === 'notice'" class="list">
         <div v-if="loading" class="empty">読み込み中…</div>
-        <div v-else-if="noticeItems.length === 0" class="empty">消したお知らせはありません</div>
+        <div v-else-if="ready && noticeItems.length === 0" class="empty">消したお知らせはありません</div>
         <div v-for="n in noticeItems" :key="n.id" class="tcard">
           <div class="tcard__main">
             <p class="tcard__title">{{ noticeTitle(n) }}</p>
@@ -71,7 +72,7 @@
             <div class="skeleton" style="height:40px;margin-top:14px;border-radius:12px"></div>
           </div>
         </template>
-        <div v-if="!loading && currentItems.length === 0" class="empty">
+        <div v-if="ready && currentItems.length === 0" class="empty">
           <span class="empty__icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 7h16" /><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
@@ -109,7 +110,7 @@
 
       <!-- 保留タブ（相手の承認待ち） -->
       <div v-else class="list">
-        <div v-if="!loading && pendingItems.length === 0" class="empty">
+        <div v-if="ready && pendingItems.length === 0" class="empty">
           <span class="empty__icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />
@@ -168,6 +169,7 @@ import PageHeader from '@/components/PageHeader.vue';
 import BaseModal from '@/components/BaseModal.vue';
 import { notificationDetail } from '@/lib/notificationDetail';
 import { noticeActionState, noticeActionLabel } from '@/lib/noticeAction';
+import { unknownEmptyWatcher } from '@/lib/failureReason';
 import { useRouter } from 'vue-router';
 
 // 消したお知らせの見出し。種類ごとの言い方をここに集める。
@@ -189,7 +191,9 @@ const NOTICE_LABEL = {
 const tab = ref('restore');
 const userItems = ref([]);   // 自分専用（イベントの非表示など）
 const sharedItems = ref([]); // 共有ゴミ箱（取引・両当事者が見られる）
-const loading = ref(true);   // 初回読込中は true（スケルトン表示）
+// 購読ごとの 'loading' / 'failed' / 'ready'。読み込めていないのに「ありません」と出さない
+const loadState = ref({ notice: 'loading', user: 'loading', shared: 'loading' });
+const setLoadState = (key, value) => { loadState.value = { ...loadState.value, [key]: value }; };
 const loadError = ref('');
 const actionError = ref('');
 const router = useRouter();
@@ -219,6 +223,20 @@ const tabHint = computed(() => {
   if (tab.value === 'restore') return '削除した立て替えの復元と、精算済みを未精算へ戻す依頼を行います。共有する記録は手動で消せません。';
   if (tab.value === 'notice') return '過去のお知らせから消したものです。ここに入って7日で自動的に消えます。すぐ消すこともできます。';
   return '相手の確認を待っている操作です。ここから同じ操作を繰り返すことはできません。元の削除日から7日で自動的に整理されます。';
+});
+
+// いま開いているタブが使う購読を合わせた状態。取引の2つのタブは、2つのゴミ箱の両方を使う
+const tabState = computed(() => {
+  const states = (tab.value === 'notice' ? ['notice'] : ['user', 'shared']).map((key) => loadState.value[key]);
+  return ['failed', 'loading'].find((state) => states.includes(state)) || 'ready';
+});
+const ready = computed(() => tabState.value === 'ready');
+const tabItems = computed(() => (tab.value === 'notice' ? noticeItems : tab.value === 'restore' ? currentItems : pendingItems).value);
+const loading = computed(() => tabState.value === 'loading' && tabItems.value.length === 0); // スケルトン表示。先に届いた分があれば、それを出す
+const notLoadedText = computed(() => {
+  if (tabState.value !== 'failed') return '';
+  if (tab.value === 'notice') return '消したお知らせを読み込めていません。通信できているか確かめて、画面を開き直してください。';
+  return loadError.value ? '' : '記録の一部か全部を読み込めていません。通信できているか確かめて、画面を開き直してください。'; // 理由が分かっているときは上に出ている
 });
 
 // ---- 消したお知らせ ----
@@ -485,28 +503,31 @@ const askDeleteForever = (item) => {
 
 onMounted(() => {
   const uid = auth.currentUser?.uid;
-  if (!uid) { loading.value = false; return; }
+  if (!uid) { loadState.value = { notice: 'ready', user: 'ready', shared: 'ready' }; return; }
   myUid.value = uid;
+  const isUnknown = { notice: unknownEmptyWatcher(), user: unknownEmptyWatcher(), shared: unknownEmptyWatcher() };
   getDoc(doc(db, 'users', uid)).then(md => {
     if (md.exists() && md.data().name) myName.value = md.data().name;
     else myName.value = auth.currentUser?.displayName || 'メンバー';
   }).catch(() => {});
   // 消したお知らせ（自分あて・ゴミ箱へ移したもの）
   const qNotice = query(collection(db, 'notifications'), where('toUserId', '==', uid));
-  unsubNotice = onSnapshot(qNotice, (snap) => {
+  unsubNotice = onSnapshot(qNotice, { includeMetadataChanges: true }, (snap) => {
+    setLoadState('notice', isUnknown.notice(snap) ? 'failed' : 'ready');
     notices.value = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
       .filter(n => n.inTrash === true);
   }, (err) => {
+    setLoadState('notice', 'failed');
     console.error('消したお知らせの読み込みエラー:', err);
   });
   // 自分専用ゴミ箱（イベントの非表示など）
   const qUser = query(collection(db, 'users', uid, 'trash'), orderBy('trashedAt', 'desc'));
-  unsubUser = onSnapshot(qUser, (snap) => {
+  unsubUser = onSnapshot(qUser, { includeMetadataChanges: true }, (snap) => {
     userItems.value = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    loading.value = false;
+    setLoadState('user', isUnknown.user(snap) ? 'failed' : 'ready');
   }, (err) => {
-    loading.value = false;
+    setLoadState('user', 'failed');
     loadError.value = err?.code === 'permission-denied'
       ? 'イベントの非表示記録を確認できません。権限またはログイン状態を確認してください。'
       : '読み込めませんでした。通信状況を確認してください。';
@@ -514,11 +535,11 @@ onMounted(() => {
   });
   // 共有ゴミ箱（取引・自分が当事者のもの）
   const qShared = query(collection(db, 'trash'), where('participants', 'array-contains', uid));
-  unsubShared = onSnapshot(qShared, (snap) => {
+  unsubShared = onSnapshot(qShared, { includeMetadataChanges: true }, (snap) => {
     sharedItems.value = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    loading.value = false;
+    setLoadState('shared', isUnknown.shared(snap) ? 'failed' : 'ready');
   }, (err) => {
-    loading.value = false;
+    setLoadState('shared', 'failed');
     loadError.value = err?.code === 'permission-denied'
       ? '取引の復元記録を確認できません。権限またはログイン状態を確認してください。'
       : '取引の復元記録を読み込めませんでした。通信状況を確認してください。';

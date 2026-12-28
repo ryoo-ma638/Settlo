@@ -131,7 +131,7 @@ test('記録の途中で別の画面へ移り、その記録が失敗したら�
   await start('/event/A');
   const event = app.state();
   await leaveWhile(() => event.addHistory({ amount: 900, payer: '自分', payerUid: 'me', itemName: '夕食', splitType: 'all', items: [] }), '/event/B', { fail: () => true });
-  assert.equal(toastMsg.value, 'イベントA：データの保存に失敗しました');
+  assert.equal(toastMsg.value, 'イベントA：支払いを保存できませんでした');
 });
 
 test('支払いの詳細から別の支払いへ直接移ると、払う・受け取るの向きと対象がそろう', async () => {

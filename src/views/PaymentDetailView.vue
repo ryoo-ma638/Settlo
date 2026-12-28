@@ -116,10 +116,14 @@
         </section>
       </template>
 
-      <!-- 対象が無いのは「もう精算が済んでいる」ことがほとんど。理由と次の一手を添える -->
+      <!-- 読み込めなかったときに「済んだ」と読める文を出すと、払い忘れにつながる。失敗と対象なしは分ける -->
+      <div v-else-if="loadFailed" class="empty-box" role="alert">
+        <p class="empty-box__title">支払いを読み込めませんでした</p>
+        <p class="empty-box__desc">精算が済んだかどうかは、まだ分かりません。通信できているか確かめて、画面を開き直してください。</p>
+      </div>
       <div v-else class="empty-box">
-        <p class="empty-box__title">精算の対象が残っていません</p>
-        <p class="empty-box__desc">この分はすでに精算が完了しているようです。前の画面に戻ると、最新の状態が表示されます。</p>
+        <p class="empty-box__title">この支払いは表示できません</p>
+        <p class="empty-box__desc">精算が済んだか、取り消された可能性があります。支払いの一覧で確かめてください。</p>
       </div>
     </main>
 
@@ -172,6 +176,7 @@ import { settlementFollowUps } from '@/lib/settlementEffects';
 import { UNPAID_PATCH, REJECTED_PATCH, COMPLETED_PATCH, AWAITING_PATCH } from '@/lib/transactionPatch';
 import { normalizeStatus, OPEN } from '@/lib/eventStatus';
 import { showLateFailure } from '@/lib/toast';
+import { failureReason, serverReason } from '@/lib/failureReason';
 import { assertStandardPaymentAllowed, eventSettlementRouteOf, isEventSettlementReserved } from '@/lib/eventSettlementGuard';
 
 const route = useRoute();
@@ -182,6 +187,7 @@ const pageId = String(route.params.id || '');
 const selectedItem = ref(null);
 const items = ref([]); 
 const loading = ref(true);
+const loadFailed = ref(false); // 読み込みの失敗と「対象が無い」を分けて出す
 const targetUid = ref(''); 
 const reservedSettlement = ref(null);
 
@@ -405,6 +411,8 @@ onMounted(async () => {
           itemsDetail: data.itemsDetail || [data.itemName]
         });
       }
+      // つながらないときは端末にある分だけで返る。見つからなくても「済んだ」とは言えない
+      if (!list.length && snap.metadata?.fromCache) throw new Error('通信できていないため、対象が分からない');
       items.value = list;
       // 🌟 申請済み（承認待ち）が混ざっていたら、そのまま「未払い」とは出さない。
       //    以前は常に unpaid 扱いだったので、承認待ちの分にもう一度
@@ -454,6 +462,8 @@ onMounted(async () => {
     }
   } catch (error) {
     console.error("詳細データの取得に失敗しました:", error);
+    items.value = [];
+    loadFailed.value = true;
   } finally {
     loading.value = false;
   }
@@ -568,7 +578,7 @@ const sendReminder = async ({ deadline, message } = {}) => {
   } catch (error) {
     console.error(error);
     remindModalOpen.value = false;
-    showModal({ type: 'error', title: 'エラー', message: '催促の送信に失敗しました。電波状況を確認してください。' });
+    showModal({ type: 'error', title: '催促を送れませんでした', message: serverReason(error) });
   } finally {
     submitting.value = false;
   }

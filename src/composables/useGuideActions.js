@@ -1,15 +1,20 @@
-import { ref, onUnmounted } from 'vue';
+import { ref, computed, onUnmounted } from 'vue';
 import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, query, where, onSnapshot, doc, getDoc } from 'firebase/firestore';
 import { buildGuideActions } from '../lib/guideActions.js';
+import { unknownEmptyWatcher, combinedLoadState } from '../lib/failureReason.js';
 
 // お支払いアシスタントの「次にやること」を、どのページからでも同じ内容で組み立てる。
 // 自分の取引（受け取る=paidToId / 支払う=paidById）を購読し、優先度順のアクション配列を返す。
+// state は 'loading' / 'failed' / 'ready'。読み込めていないのに「やることはありません」と出さないために使う。
 export function useGuideActions() {
   const actions = ref([]);
   const recvList = ref([]);
   const payList = ref([]);
+  const loadState = ref({ recv: 'loading', pay: 'loading' });
+  const setLoadState = (key, value) => { loadState.value = { ...loadState.value, [key]: value }; };
+  const state = computed(() => combinedLoadState(Object.values(loadState.value)));
   const nameCache = {};
   let unsubRecv = null;
   let unsubPay = null;
@@ -32,9 +37,38 @@ export function useGuideActions() {
     actions.value = buildGuideActions(recvList.value, payList.value);
   }
 
+  // 受け取る側と支払う側は、自分と相手の欄が入れ替わるだけなので、同じ読み方をする
+  function watchSide(myUid, mine, other, list, key) {
+    const isUnknown = unknownEmptyWatcher();
+    let latest = 0;
+    const stop = onSnapshot(query(collection(db, 'transactions'), where(mine, '==', myUid)), { includeMetadataChanges: true }, async (snap) => {
+      const turn = ++latest;
+      const next = isUnknown(snap) ? 'failed' : 'ready';
+      // 相手UIDが無い不正データ・完了済みは除外
+      const docs = snap.docs.filter((d) => (d.data().status || 'unpaid') !== 'completed' && d.data()[other]);
+      const rows = await Promise.all(docs.map(async (d) => {
+        const data = d.data();
+        // イベントのまとめて精算に予約ずみかどうかを判定できるよう、印をそのまま持たせる。
+        return {
+          id: d.id,
+          name: await nameOf(data[other]),
+          amount: data.amount,
+          status: data.status || 'unpaid',
+          eventSettlementPlanId: data.eventSettlementPlanId,
+        };
+      }));
+      if (turn !== latest) return; // 名前を待つ間に新しい結果が届いたら、古いほうで上書きしない
+      list.value = rows;
+      rebuild();
+      setLoadState(key, next);
+    }, () => setLoadState(key, 'failed'));
+    return () => { latest += 1; stop(); };
+  }
+
   unsubAuth = onAuthStateChanged(auth, (user) => {
     if (unsubRecv) { unsubRecv(); unsubRecv = null; }
     if (unsubPay) { unsubPay(); unsubPay = null; }
+    loadState.value = { recv: 'loading', pay: 'loading' };
     if (!user) {
       recvList.value = [];
       payList.value = [];
@@ -43,39 +77,8 @@ export function useGuideActions() {
     }
     const myUid = user.uid;
 
-    const qR = query(collection(db, 'transactions'), where('paidToId', '==', myUid));
-    unsubRecv = onSnapshot(qR, async (snap) => {
-      // 相手UID(paidById)が無い不正データ・完了済みは除外
-      const docs = snap.docs.filter((d) => (d.data().status || 'unpaid') !== 'completed' && d.data().paidById);
-      recvList.value = await Promise.all(docs.map(async (d) => {
-        const data = d.data();
-        // イベントのまとめて精算に予約ずみかどうかを判定できるよう、印をそのまま持たせる。
-        return {
-          id: d.id,
-          name: await nameOf(data.paidById),
-          amount: data.amount,
-          status: data.status || 'unpaid',
-          eventSettlementPlanId: data.eventSettlementPlanId,
-        };
-      }));
-      rebuild();
-    }, () => {});
-
-    const qP = query(collection(db, 'transactions'), where('paidById', '==', myUid));
-    unsubPay = onSnapshot(qP, async (snap) => {
-      const docs = snap.docs.filter((d) => (d.data().status || 'unpaid') !== 'completed' && d.data().paidToId);
-      payList.value = await Promise.all(docs.map(async (d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          name: await nameOf(data.paidToId),
-          amount: data.amount,
-          status: data.status || 'unpaid',
-          eventSettlementPlanId: data.eventSettlementPlanId,
-        };
-      }));
-      rebuild();
-    }, () => {});
+    unsubRecv = watchSide(myUid, 'paidToId', 'paidById', recvList, 'recv');
+    unsubPay = watchSide(myUid, 'paidById', 'paidToId', payList, 'pay');
   });
 
   onUnmounted(() => {
@@ -84,5 +87,5 @@ export function useGuideActions() {
     if (unsubAuth) unsubAuth();
   });
 
-  return { actions };
+  return { actions, state };
 }

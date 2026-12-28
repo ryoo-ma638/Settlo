@@ -97,7 +97,7 @@
                 </li>
               </ul>
             </div>
-            <p v-else-if="historyLoaded" class="confirm-no-history">この人との取引履歴はまだありません</p>
+            <p v-else-if="historyLoaded" class="confirm-no-history">{{ historyFailed ? 'この人との取引履歴を読み込めていません' : 'この人との取引履歴はまだありません' }}</p>
 
             <MessageField v-model="requestMessage" class="confirm__msg" placeholder="はじめまして。〇〇で一緒だった△△です。" />
 
@@ -134,6 +134,7 @@ import UserAvatar from './UserAvatar.vue';
 import { db, auth } from '@/firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, limit, orderBy } from 'firebase/firestore';
 import { doc, getDoc } from 'firebase/firestore';
+import { isUnknownEmpty } from '@/lib/failureReason';
 
 const props = defineProps({ isOpen: Boolean });
 const emit = defineEmits(['close']);
@@ -191,6 +192,8 @@ const performSearch = async () => {
       // ニックネームを設定している人だけがヒットする（例: 「大崎稜馬」が「稜馬」で見つかる）
       const qNick = query(usersRef, orderBy("nickname"), where("nickname", ">=", text), where("nickname", "<=", text + "\uf8ff"), limit(10));
       const [snapName, snapNick] = await Promise.all([getDocs(qName), getDocs(qNick)]);
+      // つながらないときも0件で返る。「見つかりませんでした」とは言い切れない
+      if (isUnknownEmpty(snapName) || isUnknownEmpty(snapNick)) throw new Error('通信できていないため、検索できない');
       snapName.forEach((d) => pushUser(d.id, d.data()));
       snapNick.forEach((d) => pushUser(d.id, d.data()));
       // 🌟 同じイベントのメンバーは名前・ニックネームの「部分一致」でも候補に出す
@@ -250,6 +253,7 @@ const loadCandidates = async () => {
       .map(d => d.data())
       .filter(request => request.status === 'pending' && request.toId)
       .map(request => request.toId));
+    if (isUnknownEmpty(friendsSnap) || isUnknownEmpty(requestsSnap)) throw new Error('通信できていないため、申請の状態が分からない');
     relationshipState.value = 'ready';
   } catch (e) {
     friendUids.value = new Set();
@@ -277,9 +281,11 @@ watch(() => props.isOpen, (v) => { if (v) loadCandidates(); }, { immediate: true
 // 🌟 申請確認画面で「この人との本物の取引履歴」を表示
 const tradeHistory = ref([]);
 const historyLoaded = ref(false);
+const historyFailed = ref(false); // 読み込めていないのに「まだありません」と出さない
 const loadHistory = async (targetUid) => {
   tradeHistory.value = [];
   historyLoaded.value = false;
+  historyFailed.value = false;
   const myUid = auth.currentUser?.uid;
   if (myUid && targetUid) {
     try {
@@ -306,8 +312,10 @@ const loadHistory = async (targetUid) => {
       tradeHistory.value = results
         .filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
         .sort((a, b) => b.sec - a.sec);
+      historyFailed.value = isUnknownEmpty(s1) || isUnknownEmpty(s2);
     } catch (e) {
       console.error('取引履歴の取得エラー:', e);
+      historyFailed.value = true;
     }
   }
   historyLoaded.value = true;

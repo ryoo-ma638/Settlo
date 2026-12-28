@@ -72,7 +72,10 @@
           </div>
         </div>
 
-        <div v-if="visibleEvents.length === 0 && pendingInvites.length === 0" class="empty-box">
+        <div v-if="loadFailed" class="empty-box" role="alert">
+          <p class="empty-box__text">イベントを読み込めていません。通信できているか確かめて、画面を開き直してください。</p>
+        </div>
+        <div v-else-if="visibleEvents.length === 0 && pendingInvites.length === 0" class="empty-box">
           <p class="empty-box__text">{{ !pickPayment && showEnded ? '終了済みのイベントはありません' : '進行中のイベントはありません' }}</p>
           <div v-if="pickPayment || !showEnded" class="empty-actions">
             <button class="btn-outline" @click="goJoin">コードで参加する</button>
@@ -112,6 +115,7 @@ import GenreIcon from '@/components/GenreIcon.vue';
 import InviteCard from '@/components/InviteCard.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import { formatDate } from '@/lib/format';
+import { isUnknownEmpty } from '@/lib/failureReason';
 import { subscribePendingInvites } from '@/lib/invite';
 
 const route = useRoute();
@@ -204,6 +208,7 @@ const getUserInfo = async (uid) => {
   }
 };
 
+const loadFailed = ref(false); // 読み込めていないのに「ありません」と出さない
 const fetchEvents = async () => {
   try {
     loading.value = true;
@@ -214,6 +219,7 @@ const fetchEvents = async () => {
     const eventsRef = collection(db, "events");
     const q = query(eventsRef, where("participants", "array-contains", myUid));
     const snapshot = await getDocs(q);
+    loadFailed.value = isUnknownEmpty(snapshot);
 
     // 隠したイベントもここでは捨てない。捨てると戻す場所が無くなる。
     // 一覧に出すかどうかは splitHiddenEvents で分ける。
@@ -236,6 +242,7 @@ const fetchEvents = async () => {
     events.value = formattedEvents.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
   } catch (error) {
     console.error("イベント一覧の取得に失敗:", error);
+    loadFailed.value = true;
   } finally {
     loading.value = false;
   }

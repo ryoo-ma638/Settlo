@@ -40,12 +40,13 @@ export { UNPAID_PATCH, REJECTED_PATCH, COMPLETED_PATCH, AWAITING_PATCH } from '.
 export async function fetchBatchTransactions(myUid, batchId, side) {
   if (!myUid || !batchId) return [];
   const field = side === 'receive' ? 'paidToId' : 'paidById';
-  try {
-    const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', myUid)));
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((t) => t.settlementBatch && t.settlementBatch.id === batchId && (t.settlementBatch.role || 'main') === 'main');
-  } catch (e) { return []; }
+  const snap = await getDocs(query(collection(db, 'transactions'), where(field, '==', myUid)));
+  const found = snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((t) => t.settlementBatch && t.settlementBatch.id === batchId && (t.settlementBatch.role || 'main') === 'main');
+  // 失敗や圏外を0件として返すと、画面が「精算が済んだか、取り消された」と案内してしまう
+  if (!found.length && snap.metadata?.fromCache) throw new Error('通信できていないため、対象が分からない');
+  return found;
 }
 
 // 差し戻しでチャットに流す文言（逆方向の取引用）

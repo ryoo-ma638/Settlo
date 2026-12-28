@@ -44,6 +44,7 @@
 </template>
 
 <script setup>
+import { failureReason } from '../lib/failureReason.js';
 import { ref, computed, watch } from 'vue';
 import { markTrailDone } from '@/lib/trailProgressSignal.js';
 import { db, auth } from '@/firebase';
@@ -104,7 +105,7 @@ const save = async () => {
     emit('close');
   } catch (e) {
     console.error('割り勘の記録に失敗:', e);
-    error.value = '保存できませんでした。電波状況を確認して、もう一度お試しください。';
+    error.value = `保存できませんでした。${failureReason(e)}`;
   } finally {
     saving.value = false;
   }

@@ -68,6 +68,8 @@ test('太郎のホームが「支払う ¥0」のとき、アシスタントも�
 test('購読した行に eventSettlementPlanId を持たせている', () => {
   // 行に印が無いと除外の判定ができないので、購読側の map を守る。
   const source = readFileSync(new URL('../src/composables/useGuideActions.js', import.meta.url), 'utf8');
-  assert.equal((source.match(/eventSettlementPlanId: data\.eventSettlementPlanId/g) || []).length, 2);
+  assert.match(source, /eventSettlementPlanId: data\.eventSettlementPlanId/); // 受け取る側と支払う側で同じ読み方をする
+  assert.match(source, /watchSide\(myUid, 'paidToId', 'paidById'/);
+  assert.match(source, /watchSide\(myUid, 'paidById', 'paidToId'/);
   assert.match(source, /buildGuideActions/);
 });

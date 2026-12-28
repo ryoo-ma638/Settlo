@@ -54,12 +54,18 @@ const loginError = ref("");
 
 // ゲスト準備に失敗してログイン画面に戻された時、理由を出し直すための置き場
 const GUEST_ERROR_KEY = "settlo_guest_error";
-const GUEST_ERROR_TEXT = "ゲストログインに失敗しました。時間をおいてもう一度お試しください。";
+const GUEST_ERROR_TEXT = "お試し用のデータを用意できませんでした。時間をおいて、もう一度お試しください。";
 
 // 🌟 ホーム画面に追加した「アプリ版（PWA）」で動いているか
 //    アプリ版は独立ウィンドウのためポップアップが開けず、リダイレクト方式でログインする
 const isStandalone = () =>
   window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+const loginErrorText = (error) => {
+  if (error?.code === "auth/network-request-failed") return "通信できていません。つながる場所で、もう一度お試しください。";
+  if (error?.code === "auth/user-disabled") return "このアカウントは使えなくなっています。";
+  return "ログインできませんでした。もう一度お試しください。";
+};
 
 const loginWithGoogle = async () => {
   loginError.value = "";
@@ -75,13 +81,12 @@ const loginWithGoogle = async () => {
   } catch (error) {
     console.error("ログイン失敗", error);
     // ポップアップが開けない環境ではリダイレクト方式に自動で切り替える
-    const popupIssues = ["auth/popup-blocked", "auth/operation-not-supported-in-this-environment", "auth/cancelled-popup-request", "auth/popup-closed-by-user"];
-    if (popupIssues.includes(error?.code) && error?.code !== "auth/popup-closed-by-user") {
+    // 本人が閉じたとき・続けて押したときは、もう一方の小窓がまだ開いているので何もしない
+    if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(error?.code)) return;
+    if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment"].includes(error?.code)) {
       try { await signInWithRedirect(auth, provider); return; } catch (e) { console.error(e); }
     }
-    if (error?.code !== "auth/popup-closed-by-user") {
-      loginError.value = "ログインに失敗しました。もう一度お試しください。";
-    }
+    loginError.value = loginErrorText(error);
   }
 };
 
@@ -104,7 +109,7 @@ onMounted(async () => {
     }
   } catch (e) {
     console.error("リダイレクトログイン失敗", e);
-    loginError.value = "ログインに失敗しました。もう一度お試しください。";
+    loginError.value = loginErrorText(e);
   }
 });
 

@@ -95,7 +95,7 @@
                 </div>
               </div>
 
-              <div v-if="totalNotifs === 0" class="empty-msg">新しいお知らせはありません</div>
+              <div v-if="totalNotifs === 0" class="empty-msg">{{ emptyText }}</div>
 
               <!-- 一度確認したお知らせも消さずに残す。あとから必ず見返せるようにするため。
                    答える必要があるお知らせは、答えるまで上の一覧に残るのでここには出ない。 -->
@@ -223,7 +223,7 @@
             </template>
           </div>
         </div>
-        <div v-if="totalNotifs === 0" class="empty-msg">新しいお知らせはありません</div>
+        <div v-if="totalNotifs === 0" class="empty-msg">{{ emptyText }}</div>
 
         <!-- 一度確認したお知らせも消さずに残す。あとから必ず見返せるようにするため。
              答える必要があるお知らせは、答えるまで上の一覧に残るのでここには出ない。 -->
@@ -292,6 +292,7 @@
 </template>
 
 <script setup>
+import { failureReason, isUnknownEmpty, serverReason, unknownEmptyWatcher } from '@/lib/failureReason';
 import { ref, computed, onMounted, onUnmounted, reactive } from 'vue';
 import { useRouter } from 'vue-router';
 import { CLOSE_OVERLAYS_EVENT } from '@/lib/trailProgressSignal.js';
@@ -398,7 +399,7 @@ const acceptEventEnd = async (req) => {
       : 'あなたの画面では終了済みになりました。');
   } catch (e) {
     console.error('イベント終了の返事に失敗:', e);
-    notice('error', '終了できませんでした', '通信状況を確認して、もう一度お試しください。');
+    notice('error', '終了できませんでした', failureReason(e));
   }
 };
 const declineEventEnd = async (req) => {
@@ -422,7 +423,7 @@ const moveToTrash = async (req) => {
     notice('success', '移動しました', 'マイページの「元に戻す」から確かめられます。7日で自動的に消えます。');
   } catch (e) {
     console.error('お知らせの移動に失敗:', e);
-    notice('error', '移動できませんでした', '通信状況を確認して、もう一度お試しください。');
+    notice('error', '移動できませんでした', failureReason(e));
   } finally {
     trashingId.value = '';
   }
@@ -534,11 +535,29 @@ const notifClass = (req) => {
 // ベルの数字は未読だけ。過去のお知らせは数えない。
 const totalNotifs = computed(() => friendReqs.value.length + notifSplit.value.unreadCount);
 
+// 'loading' / 'failed' / 'ready'。読み込めていないのに「ありません」と出さない
+const loadState = ref({ friend: 'loading', notice: 'loading' });
+const setLoadState = (key, value) => { loadState.value = { ...loadState.value, [key]: value }; };
+const emptyText = computed(() => {
+  const states = Object.values(loadState.value);
+  if (states.includes('failed')) return 'お知らせを読み込めていません。通信できているか確かめて、画面を開き直してください。';
+  if (states.includes('loading')) return '読み込み中…';
+  return '新しいお知らせはありません';
+});
+let unsubAuth = null;
+let unsubLists = [];
+const stopLists = () => { unsubLists.forEach((stop) => stop()); unsubLists = []; };
+const failedOn = (key) => (error) => { console.error('お知らせを読み込めませんでした:', error); setLoadState(key, 'failed'); };
+onUnmounted(() => { stopLists(); if (unsubAuth) unsubAuth(); });
+
 onMounted(() => {
-  auth.onAuthStateChanged((user) => {
+  unsubAuth = auth.onAuthStateChanged((user) => {
+    stopLists(); // 前のログインの購読を残さない
+    loadState.value = { friend: 'loading', notice: 'loading' };
     if (!user) {
       friendReqs.value = [];
       allPaymentNotifs.value = [];
+      loadState.value = { friend: 'ready', notice: 'ready' };
       return;
     }
 
@@ -547,9 +566,11 @@ onMounted(() => {
       where("toId", "==", user.uid),
       where("status", "in", ["pending", "accepted"])
     );
-    onSnapshot(qFriend, (snapshot) => {
+    const isFriendUnknown = unknownEmptyWatcher();
+    unsubLists.push(onSnapshot(qFriend, { includeMetadataChanges: true }, (snapshot) => {
       friendReqs.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-    });
+      setLoadState('friend', isFriendUnknown(snapshot) ? 'failed' : 'ready');
+    }, failedOn('friend')));
 
     // 既読も含めて読む。未読だけを読むと、一度確認したお知らせを二度と見返せない。
     // 条件が1つだけなので、複合インデックスは増えない。
@@ -557,10 +578,12 @@ onMounted(() => {
       collection(db, "notifications"),
       where("toUserId", "==", user.uid)
     );
-    onSnapshot(qPayment, (snapshot) => {
+    const isNoticeUnknown = unknownEmptyWatcher();
+    unsubLists.push(onSnapshot(qPayment, { includeMetadataChanges: true }, (snapshot) => {
       allPaymentNotifs.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setLoadState('notice', isNoticeUnknown(snapshot) ? 'failed' : 'ready');
       repairSenderNames(paymentReqs.value); // 名前が壊れているお知らせを補正
-    });
+    }, failedOn('notice')));
   });
 });
 
@@ -602,7 +625,7 @@ const goToPaymentDetail = async (req) => {
 
 const deleteNotification = async (notifId) => {
   try { await deleteDoc(doc(db, "friendRequests", notifId)); }
-  catch (error) { console.error("通知の削除に失敗しました:", error); }
+  catch (error) { console.error("通知の削除に失敗しました:", error); notice('error', '消せませんでした', failureReason(error)); }
 };
 
 // 友達申請を拒否＝申請を削除（承認/拒否を選ぶまでお知らせに残す）
@@ -613,7 +636,7 @@ const rejectFriendRequest = (req) => {
       await logApprovalBoth({ myUid, myName: await getMyName(), otherUid: req.formId, otherName: req.formName, kind: 'friend', outcome: 'rejected' });
       await deleteDoc(doc(db, "friendRequests", req.id));
     }
-    catch (e) { console.error("友達申請の拒否に失敗:", e); }
+    catch (e) { console.error("フレンド申請の拒否に失敗:", e); notice('error', '拒否できませんでした', failureReason(e)); }
   });
 };
 
@@ -624,7 +647,7 @@ const dismissNotif = async (req) => {
     if (req.type === 'event_rejoin_approved' || req.type === 'event_rejoin_rejected') await clearRejoinMark(req.eventId);
     await updateDoc(doc(db, "notifications", req.id), { isRead: true });
   }
-  catch (error) { console.error("通知の既読化に失敗しました:", error); }
+  catch (error) { console.error("通知の既読化に失敗しました:", error); notice('error', '既読にできませんでした', failureReason(error)); }
 };
 
 // 「確認」＝いまは判断しない。お知らせは未読のまま残し、パネルを閉じるだけ
@@ -684,7 +707,7 @@ const acceptInvite = async (req) => {
     await updateDoc(doc(db, "notifications", req.id), { isRead: true });
     showModal.value = false;
     if (req.eventId) router.push(`/event/${req.eventId}`);
-  } catch (e) { console.error("招待承認エラー:", e); } finally { acting.value = false; }
+  } catch (e) { console.error("招待承認エラー:", e); notice('error', '参加できませんでした', serverReason(e)); } finally { acting.value = false; }
 };
 
 // 🌟 招待を拒否＝二段階確認 → 招待した人へ「拒否された」通知
@@ -705,7 +728,7 @@ const rejectInvite = (req) => {
         createdAt: serverTimestamp(),
       });
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("招待拒否エラー:", e); }
+    } catch (e) { console.error("招待拒否エラー:", e); notice('error', '辞退できませんでした', failureReason(e)); }
   });
 };
 
@@ -805,7 +828,7 @@ const approveRestore = async (req) => {
     // 🌟 共有ゴミ箱の控えを確定（復元完了なので消す）
     if (req.trashId) { try { await deleteDoc(doc(db, "trash", req.trashId)); } catch (e) {} }
     await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-  } catch (e) { console.error("復元承認エラー:", e); } finally { acting.value = false; }
+  } catch (e) { console.error("復元承認エラー:", e); notice('error', '未精算に戻せませんでした', failureReason(e)); } finally { acting.value = false; }
 };
 
 // 🌟 「決済を未精算に戻す」リクエストを拒否＝完了のまま・依頼者へ通知
@@ -826,7 +849,7 @@ const rejectRestore = (req) => {
       // 🌟 共有ゴミ箱の控えを「保留」からゴミ箱に戻す（完了のまま）
       if (req.trashId) { try { await updateDoc(doc(db, "trash", req.trashId), { status: 'trashed' }); } catch (e) {} }
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("復元拒否エラー:", e); }
+    } catch (e) { console.error("復元拒否エラー:", e); notice('error', '拒否できませんでした', failureReason(e)); }
   }, { withReason: true });
 };
 
@@ -835,7 +858,7 @@ const confirmRestoreOk = async (req) => {
   try {
     if (req.trashId) { try { await deleteDoc(doc(db, "trash", req.trashId)); } catch (e) {} }
     await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-  } catch (e) { console.error("復元確認エラー:", e); }
+  } catch (e) { console.error("復元確認エラー:", e); notice('error', '返事を保存できませんでした', failureReason(e)); }
 };
 
 // 🌟 復元の確認「正しくない」＝復元された取引・履歴を消してゴミ箱に差し戻し、復元した人へ通知
@@ -872,7 +895,7 @@ const confirmRestoreNg = (req) => {
         });
       }
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("復元差し戻しエラー:", e); }
+    } catch (e) { console.error("復元差し戻しエラー:", e); notice('error', '削除した状態に戻せませんでした', failureReason(e)); }
   }, { withReason: true });
 };
 
@@ -890,7 +913,7 @@ const rejectEventLeft = (req) => {
         isRead: false, createdAt: serverTimestamp(),
       });
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("退出の差し戻し通知エラー:", e); }
+    } catch (e) { console.error("退出の差し戻し通知エラー:", e); notice('error', '送れませんでした', failureReason(e)); }
   }, { withReason: true });
 };
 
@@ -911,7 +934,7 @@ const rejectEventRestore = (req) => {
         isRead: false, createdAt: serverTimestamp(),
       });
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("復帰拒否の通知エラー:", e); }
+    } catch (e) { console.error("復帰拒否の通知エラー:", e); notice('error', '非表示にできませんでした', failureReason(e)); }
   }, { withReason: true });
 };
 
@@ -931,16 +954,19 @@ const resolveTrashDoc = async (req) => {
   // フォールバック：自分が当事者の控えから、イベント・品名・金額が一致するものを探す
   const uid = auth.currentUser?.uid;
   if (!uid) return null;
+  let snap;
   try {
-    const snap = await getDocs(query(collection(db, 'trash'), where('participants', 'array-contains', uid)));
-    const cands = snap.docs
-      .map(d => ({ id: d.id, data: d.data() }))
-      .filter(x => (!req.eventId || x.data.eventId === req.eventId)
-        && (!req.itemName || x.data.itemName === req.itemName)
-        && (req.amount == null || Number(x.data.amount) === Number(req.amount)))
-      .sort((a, b) => (b.data.trashedAt?.seconds || 0) - (a.data.trashedAt?.seconds || 0));
-    return cands[0] || null;
+    snap = await getDocs(query(collection(db, 'trash'), where('participants', 'array-contains', uid)));
   } catch (e) { return null; }
+  // つながらないときも0件で返る。「控えが見つかりませんでした」とは言い切れない
+  if (isUnknownEmpty(snap)) throw new Error('通信できていないため、控えを確かめられません。つながってから、もう一度お試しください。');
+  const cands = snap.docs
+    .map(d => ({ id: d.id, data: d.data() }))
+    .filter(x => (!req.eventId || x.data.eventId === req.eventId)
+      && (!req.itemName || x.data.itemName === req.itemName)
+      && (req.amount == null || Number(x.data.amount) === Number(req.amount)))
+    .sort((a, b) => (b.data.trashedAt?.seconds || 0) - (a.data.trashedAt?.seconds || 0));
+  return cands[0] || null;
 };
 
 // 共有ゴミ箱の控えから支払いを復元し、相手へ「正しいですか？」を送る
@@ -1026,7 +1052,7 @@ const rejectPaymentDelete = (req) => {
       notice('success', '相手に伝えました', `${senderName(req)}さんに「削除は正しくない」と伝えました。相手の判断をお待ちください。`);
     } catch (e) {
       console.error("削除への異議通知エラー:", e);
-      notice('error', 'エラー', '通知の送信に失敗しました。もう一度お試しください。');
+      notice('error', '送れませんでした', failureReason(e));
     }
   }, { withReason: true });
 };
@@ -1044,7 +1070,7 @@ const acceptDeleteRejection = (req) => {
       notice('success', '元に戻しました', '元に戻し、相手に「正しいですか？」の確認を送りました。');
     } catch (e) {
       console.error("削除取り消しエラー:", e);
-      notice('error', 'エラー', '元に戻す処理に失敗しました。電波状況を確認してもう一度お試しください。');
+      notice('error', '元に戻せませんでした', serverReason(e));
     }
   });
 };
@@ -1064,7 +1090,10 @@ const reassertDelete = (req) => {
         isRead: false, createdAt: serverTimestamp(),
       });
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("削除の再主張エラー:", e); }
+    } catch (e) {
+      console.error("削除の再主張エラー:", e);
+      notice('error', '送れませんでした', failureReason(e));
+    }
   }, { withReason: true });
 };
 
@@ -1081,7 +1110,7 @@ const reRestorePayment = (req) => {
       notice('success', '元に戻しました', '再び復元し、相手に「正しいですか？」の確認を送りました。');
     } catch (e) {
       console.error("再復元エラー:", e);
-      notice('error', 'エラー', '復元に失敗しました。電波状況を確認してもう一度お試しください。');
+      notice('error', '元に戻せませんでした', serverReason(e));
     }
   });
 };
@@ -1096,7 +1125,7 @@ const acceptLeftRejection = (req) => {
       notice('success', 'イベントに戻りました', '参加者に「正しいですか？」の確認を送りました。');
     } catch (e) {
       console.error("イベント復帰エラー:", e);
-      notice('error', 'エラー', 'イベントへの復帰に失敗しました。もう一度お試しください。');
+      notice('error', '一覧に戻せませんでした', failureReason(e));
     }
   });
 };
@@ -1115,7 +1144,7 @@ const reassertLeft = (req) => {
         isRead: false, createdAt: serverTimestamp(),
       });
       await updateDoc(doc(db, "notifications", req.id), { isRead: true });
-    } catch (e) { console.error("退出の再主張エラー:", e); }
+    } catch (e) { console.error("退出の再主張エラー:", e); notice('error', '送れませんでした', failureReason(e)); }
   }, { withReason: true });
 };
 
@@ -1128,7 +1157,7 @@ const reRestoreEvent = (req) => {
       notice('success', '復帰しました', 'イベントに戻り、参加者に「正しいですか？」の確認を送りました。');
     } catch (e) {
       console.error("再復帰エラー:", e);
-      notice('error', 'エラー', '復帰に失敗しました。もう一度お試しください。');
+      notice('error', '一覧に戻せませんでした', failureReason(e));
     }
   });
 };
@@ -1166,7 +1195,7 @@ const reRequestRestore = async (req) => {
       notice('success', '依頼を送りました', `${senderName(req)}さんに、もう一度依頼を送りました。`);
     } catch (e) {
       console.error("再依頼エラー:", e);
-      notice('error', 'エラー', '依頼の送信に失敗しました。もう一度お試しください。');
+      notice('error', '送れませんでした', failureReason(e));
     }
   }, { withReason: true });
 };
@@ -1213,7 +1242,7 @@ const reRequestFriend = (req) => {
       showToast(`${senderName(req)}さんにフレンド申請を送りました`);
     } catch (e) {
       console.error("フレンド再申請エラー:", e);
-      notice('error', 'エラー', 'フレンド申請の送信に失敗しました。もう一度お試しください。');
+      notice('error', '送れませんでした', failureReason(e));
     }
   }, { withReason: true });
 };
@@ -1279,7 +1308,7 @@ const requestEventRejoin = (req) => {
       showToast(`${senderName(req)}さんに参加のリクエストを送りました`);
     } catch (e) {
       console.error("参加リクエストの送信エラー:", e);
-      notice('error', 'エラー', 'リクエストの送信に失敗しました。もう一度お試しください。');
+      notice('error', '送れませんでした', failureReason(e));
     }
   }, { withReason: true });
 };
@@ -1334,7 +1363,7 @@ const rejectRejoin = (req) => {
       showToast(`${senderName(req)}さんに拒否を伝えました`);
     } catch (e) {
       console.error("参加リクエストの拒否エラー:", e);
-      notice('error', 'エラー', '通知の送信に失敗しました。もう一度お試しください。');
+      notice('error', '送れませんでした', failureReason(e));
     }
   }, { withReason: true });
 };
@@ -1390,7 +1419,7 @@ const rejectJoin = (req) => {
       showToast(`${senderName(req)}さんに拒否を伝えました`);
     } catch (e) {
       console.error("参加リクエストの拒否エラー:", e);
-      notice('error', 'エラー', '通知の送信に失敗しました。もう一度お試しください。');
+      notice('error', '送れませんでした', failureReason(e));
     }
   }, { withReason: true });
 };

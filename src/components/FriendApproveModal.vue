@@ -25,7 +25,7 @@
             </li>
           </ul>
         </div>
-        <p v-else-if="historyLoaded" class="no-history">この人との取引履歴はまだありません</p>
+        <p v-else-if="historyLoaded" class="no-history">{{ historyFailed ? 'この人との取引履歴を読み込めていません' : 'この人との取引履歴はまだありません' }}</p>
 
         <div class="actions">
           <button class="btn execute-btn" :disabled="saving || approvalState !== 'ready'" @click="approve">{{ saving ? '承認しています…' : approvalState === 'loading' ? '状態を確認しています…' : '承認する' }}</button>
@@ -56,6 +56,7 @@ import BaseModal from '@/components/BaseModal.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import { db, auth } from '@/firebase';
 import { collection, query, where, getDocs } from 'firebase/firestore';
+import { isUnknownEmpty } from '@/lib/failureReason';
 
 const props = defineProps({
   isOpen: Boolean,
@@ -68,9 +69,11 @@ const emit = defineEmits(['close', 'approve', 'reject']);
 // 🌟 この相手との「本物の取引履歴」を Firestore から取得して表示
 const tradeHistory = ref([]);
 const historyLoaded = ref(false);
+const historyFailed = ref(false); // 読み込めていないのに「まだありません」と出さない
 const loadHistory = async () => {
   tradeHistory.value = [];
   historyLoaded.value = false;
+  historyFailed.value = false;
   const myUid = auth.currentUser?.uid;
   // 申請者のUIDは formId（送信者）。フレンド一覧から開いた場合は uid。
   const theirUid = props.requestUser?.formId || props.requestUser?.uid || props.requestUser?.id;
@@ -99,8 +102,10 @@ const loadHistory = async () => {
       tradeHistory.value = results
         .filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
         .sort((a, b) => b.sec - a.sec);
+      historyFailed.value = isUnknownEmpty(s1) || isUnknownEmpty(s2);
     } catch (e) {
       console.error('取引履歴の取得エラー:', e);
+      historyFailed.value = true;
     }
   }
   historyLoaded.value = true;

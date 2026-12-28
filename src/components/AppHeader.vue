@@ -54,7 +54,7 @@
           </div>
 
           <GuestTryCard v-show="!isGuest || panelTab === 'try'" @start="showAssistant = false" @skip="onSkipTrail" />
-          <ActionGuide v-show="!isGuest || panelTab === 'guide'" :actions="guideActions" @navigate="showAssistant = false" />
+          <ActionGuide v-show="!isGuest || panelTab === 'guide'" :actions="guideActions" :state="guideState" @navigate="showAssistant = false" />
         </div>
       </div>
     </transition>
@@ -85,7 +85,7 @@ const chatUnread = ref(0); // チャットの合計未読件数
 const pendingCount = ref(0); // 承認待ち（自分が承認する側）の件数
 
 // お支払いアシスタント（全ページ共通・アイコンから開閉）
-const { actions: guideActions } = useGuideActions();
+const { actions: guideActions, state: guideState } = useGuideActions();
 const showAssistant = ref(false);
 
 // 🌟 お試しで入った人に、最初に押す場所を分からせる。
