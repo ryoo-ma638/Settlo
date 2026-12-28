@@ -291,6 +291,29 @@ test('まとめ精算：完了済みの取引を内訳ごと未精算へ戻す�
   assert.equal(snap.data().settlementBatch, null);
 });
 
+test('取引の当事者でも相手・金額・所属イベントは差し替えられず、通常の更新はできる', async () => {
+  await seedBatch('core-fields');
+  const transaction = doc(member, 'transactions', 'plain-core-fields');
+  for (const patch of [
+    { paidById: 'u-stranger' },
+    { paidToId: 'u-stranger' },
+    { amount: 9000 },
+    { eventId: 'unrelated-event' },
+  ]) {
+    await assert.rejects(updateDoc(transaction, patch), denied);
+  }
+  await updateDoc(transaction, { status: 'completed', approvalReviewRequired: false });
+  await updateDoc(transaction, { historyId: 'history-core-fields' });
+  await updateDoc(transaction, { remindCount: 1 });
+  const current = await getDoc(doc(owner, 'transactions', 'plain-core-fields'));
+  assert.equal(current.data().paidById, 'u-member');
+  assert.equal(current.data().paidToId, 'u-owner');
+  assert.equal(current.data().amount, 500);
+  assert.equal(current.data().status, 'completed');
+  assert.equal(current.data().historyId, 'history-core-fields');
+  assert.equal(current.data().remindCount, 1);
+});
+
 test('まとめ精算：申請の台帳（settlementRequests）は画面から読めず書けない', async () => {
   await adminDb.doc('settlementRequests/b-ledger').set({ kind: 'submit', actorUid: 'u-member' });
   await assert.rejects(getDoc(doc(owner, 'settlementRequests', 'b-ledger')), denied);

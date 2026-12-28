@@ -81,6 +81,13 @@ service cloud.firestore {
         return request.resource.data.get('settlementBatch', null) == null
           || request.resource.data.settlementBatch == resource.data.get('settlementBatch', null);
       }
+      // 取引の当事者・金額・所属イベントは作成後に画面から差し替えない。
+      // 状態や履歴IDなど、既存の精算操作で更新する項目は対象外。
+      function keepsTransactionCore() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(
+          ['paidById', 'paidToId', 'amount', 'eventId']
+        );
+      }
       allow read:   if isParty(resource.data)
                       || isEventParticipant(resource.data.get('eventId', null));
       allow create: if isSignedIn()
@@ -95,6 +102,7 @@ service cloud.firestore {
                       && request.resource.data.get('eventSettlementPlanId', null) == null
                       && !batchInProgress(resource.data)
                       && keepsBatch()
+                      && keepsTransactionCore()
                       && (isParty(resource.data)
                           || isEventParticipant(resource.data.get('eventId', null)));
       allow delete: if resource.data.get('eventSettlementPlanId', null) == null
