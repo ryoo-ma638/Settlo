@@ -57,7 +57,8 @@
             <div class="await-banner__body">
               <template v-if="mode === 'remind'">
                 <p class="await-banner__title">{{ opponentName }}さんが「支払い済み」にしました</p>
-                <p class="await-banner__text">内容を確認し、下の「承認して完了にする」を押すと精算が完了します。</p>
+                <p v-if="approveInBatch" class="await-banner__text">この支払いは、相手ごとの精算の1件です。承認は、対象の支払いをまとめて行います。</p>
+                <p v-else class="await-banner__text">内容を確認し、下の「承認して完了にする」を押すと精算が完了します。</p>
               </template>
               <template v-else>
                 <p class="await-banner__title">{{ opponentName }}さんの承認待ちです</p>
@@ -75,10 +76,15 @@
           </section>
 
           <footer class="footer-actions">
-            <h3 v-if="!isAwaitingApproval" class="section-sub">手渡しの場合</h3>
+            <h3 v-if="!isAwaitingApproval" class="section-sub">{{ mode === 'remind' ? '受け取ったことを記録する' : '払ったことを伝える' }}</h3>
+
+            <!-- まとめ精算の1件：承認は全件まとめてなので、合計と内訳が見える画面で行う -->
+            <button v-if="approveInBatch" class="method-btn approve" @click="openBatchDetail">
+              精算の内訳を見て承認する
+            </button>
 
             <!-- 受け取る側：承認待ち → 承認 or 拒否 -->
-            <template v-if="mode === 'remind' && isAwaitingApproval">
+            <template v-else-if="mode === 'remind' && isAwaitingApproval">
               <button class="method-btn approve" :disabled="submitting" @click="approvePayment">
                 承認して完了にする
               </button>
@@ -170,6 +176,7 @@ import PageHeader from '../components/PageHeader.vue';
 import { resolveThreadForTx, postPaymentEventByTx, resolvePaymentThreadByTx, threadIdFor, subjectLabel } from '@/lib/thread';
 import { getMyName } from '@/lib/userName';
 import { formatDate, batchBreakdownText, hasOffset } from '@/lib/format';
+import { isMultiBatch } from '@/lib/guideActions';
 import { COUNTER_REVERT_TEXT, fetchBatchTransactions } from '@/lib/settlement';
 import { decideSettlementApproval, settlementErrorMessage, makeRequestId } from '@/lib/settlementApi';
 import { settlementFollowUps } from '@/lib/settlementEffects';
@@ -292,6 +299,9 @@ const transactionId = computed(() => pageId.replace('waiting-', '').replace('unp
 
 // 🌟 まとめ精算（相殺つき）の詳細 … /payment-detail/waiting-batch-<batchId>
 const isSettleBatch = computed(() => pageId.includes('batch-'));
+// 1件だけの画面から承認すると、画面の金額とまとめた金額が違うためサーバーに止められる
+const approveInBatch = computed(() => mode.value === 'remind' && isAwaitingApproval.value
+  && !isBatch.value && !isSettleBatch.value && isMultiBatch(settlementBatch.value));
 const settleBatchId = computed(() =>
   pageId.replace('waiting-', '').replace('unpaid-', '').replace('batch-', '')
 );
@@ -487,7 +497,11 @@ const STATUS_PATCH = {
 
 const savedHere = new Set(); // この画面から書き込めた取引。途中で失敗したあとの、やり直しを通すため
 const STALE_MESSAGE = '支払いの状況が変わっています。画面を開き直して確認してください。';
-const saveErrorMessage = (error) => (error?.code === 'stale-payment' ? STALE_MESSAGE : '処理に失敗しました。電波状況を確認してもう一度お試しください。');
+const saveErrorMessage = (error) => {
+  if (error?.code === 'stale-payment') return STALE_MESSAGE;
+  if (error?.code === 'not-receiver') return '完了にできるのは、お金を受け取る人だけです。支払いの一覧から開き直してください。';
+  return serverReason(error);
+};
 // extraFor(it) を渡すと、状態の更新に項目を足せる（支払い報告の申請IDなど）
 const updateAllItems = async (status, extraFor = null) => {
   const patch = STATUS_PATCH[status];
@@ -500,6 +514,10 @@ const updateAllItems = async (status, extraFor = null) => {
     current.push({ id: snapshot.id, ...snapshot.data() });
   }
   current.forEach(assertStandardPaymentAllowed);
+  // 完了にできるのは受け取る側だけ。画面の向きはURLで決まるので、取引の中身でも確かめる
+  if (status === 'completed' && !current.every((t) => t.paidToId === auth.currentUser?.uid)) {
+    throw Object.assign(new Error('受け取る側ではない人が完了にしようとした'), { code: 'not-receiver' });
+  }
   // 開いている間に相手が記録していたら止める。精算済みの分を確認待ちへ戻すと、二重払いにつながる
   const canSave = (t) => normalizeStatus(t.status) === OPEN || (savedHere.has(t.id) && t.status === status);
   if (!current.every(canSave)) throw Object.assign(new Error(STALE_MESSAGE), { code: 'stale-payment' });

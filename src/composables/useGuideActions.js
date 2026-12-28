@@ -55,6 +55,7 @@ export function useGuideActions() {
           amount: data.amount,
           status: data.status || 'unpaid',
           eventSettlementPlanId: data.eventSettlementPlanId,
+          settlementBatch: data.settlementBatch || null, // まとめ精算は1つの用事として、実際の額で出す
         };
       }));
       if (turn !== latest) return; // 名前を待つ間に新しい結果が届いたら、古いほうで上書きしない

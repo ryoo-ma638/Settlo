@@ -162,7 +162,7 @@
               <label>合計金額</label>
               <div class="amount-input-wrapper">
                 <span class="currency-mark">¥</span>
-                <input v-model="formData.amount" type="tel" class="amount-input" placeholder="0" @change="calculateRemaining">
+                <input v-model="formData.amount" type="tel" class="amount-input" placeholder="0" @input="formData.amount = yenDigits(formData.amount)" @change="calculateRemaining">
                 <span class="currency-unit">円</span>
               </div>
             </div>
@@ -249,6 +249,7 @@
                     v-model="customSplitAmounts[p.name]" 
                     type="tel" 
                     placeholder="0"
+                    @input="customSplitAmounts[p.name] = yenDigits(customSplitAmounts[p.name])"
                     @blur="calculateRemaining"
                   >
                   <span>円</span>
@@ -389,6 +390,7 @@ import UserAvatar from '../components/UserAvatar.vue';
 import { app } from "../firebase";
 import ReceiptResultCard from './ReceiptResultCard.vue';
 import { evenShares } from '../lib/evenShares.js';
+import { todayInputValue, yenDigits } from '../lib/format.js';
 import { getBatchCardState } from '../lib/batchStates.js';
 import { MAX_AMOUNT, isValidPaymentDate, validateSavePlan, prepareSaveIds, saveOnePayment, confirmSavedOnServer, recoverPaymentSideEffects } from '../lib/batchPaymentSave.js';
 import { publishPaymentAddedNotifications } from '../lib/paymentAddedNotifications.js';
@@ -433,7 +435,7 @@ const isAnalyzing = ref(false);
 const formData = ref({
   amount: '',
   itemName: '',
-  date: new Date().toISOString().split('T')[0],
+  date: todayInputValue(),
   time: '',
   payer: '',
   category: '食事', // 🌟 支払いジャンル
@@ -468,7 +470,7 @@ watch(participants, (list) => {
 const resetForm = () => {
   formData.value.amount = '';
   formData.value.itemName = '';
-  formData.value.date = new Date().toISOString().split('T')[0];
+  formData.value.date = todayInputValue();
   formData.value.time = '';
   formData.value.category = '食事';
   formData.value.splitType = 'all';
@@ -491,7 +493,7 @@ const resetForm = () => {
 const prefillFromEdit = (d) => {
   formData.value.amount = String(d.amount ?? '');
   formData.value.itemName = d.itemName || '';
-  formData.value.date = d.date ? String(d.date).replace(/\//g, '-') : new Date().toISOString().split('T')[0];
+  formData.value.date = d.date ? String(d.date).replace(/\//g, '-') : todayInputValue();
   formData.value.time = d.time || '';
   formData.value.category = d.category || 'その他';
   formData.value.splitType = d.splitType || 'all';
@@ -768,10 +770,15 @@ const setGlobalTax = (rate) => {
   receiptItems.value.forEach(item => item.taxRate = rate);
 };
 
-// 🌟 緩やかな送信チェック（美しいモーダルに統一！）
+// 保存する前に、足りない入力と数えられない金額を止める
 const handleSubmit = () => {
   if (!formData.value.amount || !formData.value.itemName) {
-    showModal({ type: 'error', title: '入力エラー', message: '合計金額と店名・内容は必須です！' });
+    showModal({ type: 'error', title: '入力が足りません', message: '合計金額と、店名・内容を入れてください。' });
+    return;
+  }
+  const amount = Number(formData.value.amount);
+  if (!Number.isInteger(amount) || amount < 1 || amount > MAX_AMOUNT) {
+    showModal({ type: 'error', title: '金額を確かめてください', message: '合計金額は、1円から99,999,999円までの数字で入れてください。' });
     return;
   }
   

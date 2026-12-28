@@ -805,18 +805,26 @@ const approveRestore = async (req) => {
       notice('info', 'まとめて精算で確定した支払いです', 'この支払いだけを未精算には戻せません。イベントのまとめて精算から記録を確認してください。');
       return;
     }
+    let changed = 0;
     for (const tid of (req.transactionIds || [])) {
+      let d = null;
       try {
         const t = await getDoc(doc(db, "transactions", tid));
-        if (t.exists()) {
-          const d = t.data();
-          if (d.paidById === myUid || d.paidToId === myUid) {
-            // 未精算に戻すので、まとめ精算の内訳（相殺の記録）も消す。
-            // こちらは双方が合意した戻しなので、確認の印は付けない（UNPAID_PATCH が消す）。
-            await updateDoc(doc(db, "transactions", tid), { ...UNPAID_PATCH });
-          }
-        }
-      } catch (e) {}
+        if (t.exists()) d = t.data();
+      } catch (e) {
+        if (e?.code !== 'permission-denied') throw e; // すでに無い取引は「権限なし」で返る
+      }
+      if (d && (d.paidById === myUid || d.paidToId === myUid)) {
+        // 未精算に戻すので、まとめ精算の内訳（相殺の記録）も消す。
+        // こちらは双方が合意した戻しなので、確認の印は付けない（UNPAID_PATCH が消す）。
+        await updateDoc(doc(db, "transactions", tid), { ...UNPAID_PATCH });
+        changed += 1;
+      }
+    }
+    // 1件も戻せていないのに「承認されました」と相手へ知らせない
+    if (!changed) {
+      notice('error', '未精算に戻せませんでした', '対象の支払いが見つかりません。編集か削除をされた可能性があります。');
+      return;
     }
     let myName = auth.currentUser?.displayName || 'メンバー';
     try { const md = await getDoc(doc(db, "users", myUid)); if (md.exists() && md.data().name) myName = md.data().name; } catch (e) {}
@@ -978,6 +986,10 @@ const restorePaymentFromTrash = async (req) => {
   const trashId = found.id;
   const d = found.data;
   if (d.status === 'restored') return true; // すでに復元済み
+  // まとめて精算した取引は作り直せない決まり。途中で止まると一部だけ戻るので、先に確かめる
+  if ((d.transactionSnapshots || []).some((tx) => tx.settlementBatch || tx.eventSettlementPlanId)) {
+    throw new Error('ほかの支払いと一緒に精算したため、元に戻せません。必要なら、支払いをもう一度追加してください。');
+  }
   const newTxIds = [];
   for (const tx of (d.transactionSnapshots || [])) {
     const ref = await addDoc(collection(db, 'transactions'), { ...tx, createdAt: serverTimestamp() });

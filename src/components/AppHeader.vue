@@ -62,6 +62,7 @@
 </template>
 
 <script setup>
+import { pendingApprovals } from '@/lib/guideActions';
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import NotificationIcon from './NotificationIcon.vue';
@@ -158,7 +159,7 @@ onMounted(() => {
       // 承認待ち（自分が受け取る側で、相手が「支払った」と申請中＝自分の承認待ち）
       const pq = query(collection(db, "transactions"), where("paidToId", "==", user.uid));
       onSnapshot(pq, (snap) => {
-        pendingCount.value = snap.docs.filter((d) => d.data().status === "awaiting_approval").length;
+        pendingCount.value = pendingApprovals(snap.docs.map((d) => ({ id: d.id, ...d.data() }))).length;
       }, () => {});
     }
   });

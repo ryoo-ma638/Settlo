@@ -451,7 +451,7 @@ test('再開は確認前に保存せず、確認後もイベントの終了状�
   assert.equal(state.reopening, true);
   assert.equal(state.eventData.ended, true, '保存前に再開済みと扱わない');
   await confirm();
-  assert.deepEqual(updates, [{ ref: 'event-ref', patch: { ended: false, endedAt: null } }]);
+  assert.deepEqual(updates, [{ ref: 'event-ref', patch: { ended: false, endedAt: null, endedBy: [] } }]);
   finish();
   await saving;
   assert.equal(state.eventData.ended, false);
@@ -536,4 +536,22 @@ test('立て替えた人の名前が、読み込み中でも「メンバー」�
   assert.equal(state.payerNameOf({ payerUid: 'u1', payer: 'ゲスト394' }), 'ゲスト394');
   state.eventData.participants = [{ id: 'u1', name: '本当の名前' }];
   assert.equal(state.payerNameOf({ payerUid: 'u1', payer: 'ゲスト394' }), '本当の名前');
+});
+
+test('自分だけ終了したイベントは、自分の分だけを取り消して再開できる', async () => {
+  const state = mount({ id: 'event-test' });
+  bindings.auth.currentUser = { uid: 'me' };
+  state.myUid = 'me';
+  state.eventData.participants = [{ id: 'me' }, { id: 'friend' }];
+  state.eventData.ended = false;
+  state.eventData.endedBy = ['me'];
+  const updates = [];
+  apiHandlers.doc = () => 'event-ref';
+  apiHandlers.arrayRemove = (uid) => ({ remove: uid });
+  apiHandlers.updateDoc = async (_ref, patch) => { updates.push(patch); };
+  state.handleReopenEvent();
+  apiHandlers.showToast = () => {};
+  try { await state.alertState.onConfirm(); } finally { bindings.auth.currentUser = null; }
+  assert.deepEqual(updates, [{ endedBy: { remove: 'me' } }]);
+  assert.deepEqual(state.eventData.endedBy, []);
 });

@@ -1034,7 +1034,8 @@ const deletePayment = (h) => {
       // 削除前に取引の中身を控える（復元用）
       const txSnapshots = [];
       for (const tid of (h.transactionIds || [])) {
-        try { const t = await getDoc(doc(db, "transactions", tid)); if (t.exists()) txSnapshots.push(t.data()); } catch (e) {}
+        try { const t = await getDoc(doc(db, "transactions", tid)); if (t.exists()) txSnapshots.push(t.data()); }
+        catch (e) { if (e?.code !== 'permission-denied') throw e; } // すでに無い取引は「権限なし」で返る。それ以外の失敗なら消さずに止める
       }
       // 🌟 共有ゴミ箱に控えを保存（両当事者が見られる・7日以内なら作り直して復元できる）
       let trashDocId = null;
@@ -1063,7 +1064,12 @@ const deletePayment = (h) => {
             transactionSnapshots: txSnapshots,
           });
           trashDocId = trashRef.id;
-        } catch (e) { console.error('ゴミ箱への控え保存に失敗:', e); }
+        } catch (e) {
+          // 控えが無いまま消すと、二度と元に戻せない
+          console.error('控えの保存に失敗:', e);
+          showAlert('error', '支払いを削除しませんでした', `元に戻すための控えを保存できませんでした。${failureReason(e)}`);
+          return;
+        }
       }
       // 実際に削除
       for (const tid of (h.transactionIds || [])) {
@@ -2021,16 +2027,25 @@ const handleEndEvent = () => {
 
 const reopening = ref(false);
 const handleReopenEvent = () => {
-  if (!eventData.value.ended || reopening.value) return;
+  if (!endState.value.endedForMe || reopening.value) return;
+  // 全体が終了していれば全員分、自分だけが終えたのなら自分の分だけを取り消す
+  const forAll = endState.value.endedForAll;
   showConfirm(
     'イベントを再開しますか？',
-    '参加者全員が支払いを追加できる状態に戻します。立て替え履歴と精算済みの記録はそのまま残ります。',
+    forAll
+      ? '参加者全員が支払いを追加できる状態に戻します。立て替え履歴と精算済みの記録はそのまま残ります。'
+      : 'あなたが支払いを追加できる状態に戻します。立て替え履歴と精算済みの記録はそのまま残ります。',
     async () => {
-      if (!eventData.value.ended || reopening.value) return;
+      if (!endState.value.endedForMe || reopening.value) return;
       reopening.value = true;
       try {
-        await updateDoc(doc(db, 'events', pageEventId), { ended: false, endedAt: null });
+        // endedBy を残すと「全員が終えた」と数えられ、再開しても終了済みのままになる
+        const me = auth.currentUser?.uid || '';
+        await updateDoc(doc(db, 'events', pageEventId), forAll
+          ? { ended: false, endedAt: null, endedBy: [] }
+          : { endedBy: arrayRemove(me) });
         eventData.value.ended = false;
+        eventData.value.endedBy = forAll ? [] : (eventData.value.endedBy || []).filter((id) => id !== me);
         showToast('イベントを再開しました');
       } catch (e) {
         console.error('イベント再開エラー:', e);

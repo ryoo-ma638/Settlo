@@ -27,12 +27,12 @@
           <div class="comparison-row">
             <div class="comp-box blue-border" :class="{ 'active-box': filterType === 'waiting' }" @click="filterType = 'waiting'">
               <span>受け取る分</span>
-              <strong>¥{{ waitingTotal.toLocaleString() }}</strong>
+              <strong>¥{{ settleWaiting.toLocaleString() }}</strong>
             </div>
             <div class="comp-operator">ー</div>
             <div class="comp-box orange-border" :class="{ 'active-box': filterType === 'pay' }" @click="filterType = 'pay'">
               <span>支払う分</span>
-              <strong>¥{{ unpaidTotal.toLocaleString() }}</strong>
+              <strong>¥{{ settlePay.toLocaleString() }}</strong>
             </div>
           </div>
           <p class="selection-guide">支払いだけ、受け取りだけでも進められます。先に済ませたい明細を残してください。</p>
