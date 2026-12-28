@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { isPayPayLink } from '../src/lib/paypayLink.js';
 import { todayInputValue, yenDigits } from '../src/lib/format.js';
+
+test('PayPayのリンクだけを通し、名前を似せた別サイトは通さない', () => {
+  for (const ok of ['https://qr.paypay.ne.jp/p/abc', ' https://paypay.me/abc ']) assert.equal(isPayPayLink(ok), true, ok);
+  for (const ng of [
+    'https://qr.paypay.example.com/p/abc',
+    'https://qr.paypay.ne.jp.example.com/p/abc',
+    'https://paypay.me.example.com/abc',
+    'https://qr.paypay.ne.jp@example.com/abc',
+    'https://user@qr.paypay.ne.jp/abc',
+    'http://qr.paypay.ne.jp/p/abc',
+    'javascript:alert(1)',
+    '', null, undefined, 12,
+  ]) assert.equal(isPayPayLink(ng), false, String(ng));
+});
 
 test('日付の初期値は端末の今日になり、朝9時前でも前日にならない', () => {
   assert.equal(todayInputValue(new Date(2026, 11, 27, 0, 5)), '2026-12-27');

@@ -48,6 +48,7 @@
   import { doc, getDoc, updateDoc } from 'firebase/firestore';
   import { onAuthStateChanged } from 'firebase/auth';
   import BaseModal from './BaseModal.vue'; // ✨ 統一モーダルをインポート
+  import { isPayPayLink } from '@/lib/paypayLink';
   import { failureReason } from '@/lib/failureReason';
   
   const props = defineProps({
@@ -102,7 +103,8 @@
       const snap = await getDoc(doc(db, 'users', uid));
       if (!active || request !== opponentRequest) return;
       const link = snap.exists() ? snap.data().paypayLink : '';
-      opponentPayPayLink.value = typeof link === 'string' ? link : '';
+      // 相手の端末から入った値なので、開く側でも行き先を確かめる
+      opponentPayPayLink.value = isPayPayLink(link) ? link.trim() : '';
       loadedOpponentUid = uid;
       opponentLinkState.value = opponentPayPayLink.value ? 'ready' : 'empty';
     } catch (error) {
@@ -155,9 +157,8 @@
   const saveMyLink = async () => {
     if (saving.value || !active) return;
     const link = inputLink.value.trim();
-    // ✨ PayPayリンクの仕様に合わせたバリデーション ✨
-    if (!link.startsWith('https://qr.paypay') && !link.startsWith('https://paypay.me')) {
-      showAlert('error', 'リンクが違います', 'PayPayアプリで発行した「請求リンク（https://qr.paypay...）」を入力してください。');
+    if (!isPayPayLink(link)) {
+      showAlert('error', 'PayPayのリンクではありません', 'PayPayアプリで作った、https://qr.paypay.ne.jp/ で始まるリンクを貼ってください。');
       return;
     }
     

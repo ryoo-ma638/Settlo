@@ -408,12 +408,14 @@ onMounted(async () => {
         if (saved && saved !== '取引の件' && (!opened.label || opened.label === '取引の件')) label.value = saved;
         // チャット一覧から開いたときは相手UIDが渡ってこないので、参加者から補う
         // （空のまま ensureThread を呼ぶと participants が壊れ、相手の一覧から会話が消える）
-        if (!otherUid.value) {
-          const found = (existingData.participants || []).find((u) => u && u !== myUid);
-          if (found) otherUid.value = found;
-        }
+        // 1対1の相手は、会話に保存してある参加者から決める
+        const members = existingData.participants || [];
+        const found = members.find((u) => u && u !== myUid);
+        const replaced = !!found && members.length <= 2 && !!otherUid.value && otherUid.value !== found;
+        if (found && (!otherUid.value || replaced)) otherUid.value = found;
         const savedName = existingData.participantNames?.[otherUid.value];
-        if (savedName && (!opened.otherName || otherName.value === '相手')) otherName.value = savedName;
+        if (replaced) otherName.value = savedName || '相手';
+        else if (savedName && (!opened.otherName || otherName.value === '相手')) otherName.value = savedName;
         // グループ判定
         if (existingData.type === 'payment' || (existingData.participants || []).length > 2) {
           isGroup.value = true;
