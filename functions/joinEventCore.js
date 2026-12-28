@@ -36,11 +36,15 @@ function createJoinEventService({ db, FieldValue }) {
   };
 
   // 本人宛の招待（event_invite）があるか。既読・未読は問わない（招待カードから後で押すこともある）
-  const hasInvite = async (uid, eventId) => {
+  // 招待した人が、今の参加者かどうかも確かめる
+  const hasInvite = async (uid, eventId, participants) => {
     const snap = await db.collection("notifications")
       .where("toUserId", "==", uid).where("eventId", "==", eventId).where("type", "==", "event_invite")
-      .limit(1).get();
-    return !snap.empty;
+      .limit(20).get();
+    return snap.docs.some((d) => {
+      const from = (d.data() || {}).fromUserId;
+      return from !== uid && participants.includes(from);
+    });
   };
 
   // 同じイベントへ結果待ちの参加リクエストがあるか（重ねて送らない）
@@ -75,7 +79,7 @@ function createJoinEventService({ db, FieldValue }) {
     if (participants.includes(uid)) return { status: "already", eventId: id, eventName };
 
     // イベントIDだけで入れると、IDを知っていれば誰でも入れてしまう。招待がある人だけ通す
-    if (!code && !(await hasInvite(uid, id))) {
+    if (!code && !(await hasInvite(uid, id, participants))) {
       fail("permission-denied", "このイベントへの招待がありません。招待コードで参加してください。");
     }
 

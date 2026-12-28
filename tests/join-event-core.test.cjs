@@ -10,7 +10,7 @@ const seed = () => new FakeFirestore({
   "events/ev-open": { name: "鍵なしの会", invitationCode: "OPEN01", participants: ["u-owner"], locked: false },
   "events/ev-locked": { name: "鍵付きの会", invitationCode: "LOCK01", participants: ["u-owner"], locked: true, leaderUid: "u-owner" },
   "events/ev-mine": { name: "参加済みの会", invitationCode: "MINE01", participants: ["u-owner", "u-me"] },
-  "notifications/inv1": { toUserId: "u-me", type: "event_invite", eventId: "ev-open", isRead: false },
+  "notifications/inv1": { toUserId: "u-me", fromUserId: "u-owner", type: "event_invite", eventId: "ev-open", isRead: false },
 });
 const service = (db) => createJoinEventService({ db, FieldValue });
 const code = (c) => (e) => e.code === c || e.code === `functions/${c}`;
@@ -72,4 +72,12 @@ test("イベントIDだけでは入れない。本人宛の招待がある人だ
 
 test("無いイベントIDは not_found", async () => {
   assert.deepEqual(await service(seed()).handle("u-me", { eventId: "ev-none" }), { status: "not_found" });
+});
+
+test("自分で作った招待や、参加者でない人からの招待では入れない", async () => {
+  for (const from of ["u-me", "u-stranger", undefined]) {
+    const db = seed();
+    db.docs.set("notifications/inv1", { toUserId: "u-me", fromUserId: from, type: "event_invite", eventId: "ev-open", isRead: false });
+    await assert.rejects(service(db).handle("u-me", { eventId: "ev-open" }), code("permission-denied"));
+  }
 });
