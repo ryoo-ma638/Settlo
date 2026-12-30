@@ -7,17 +7,20 @@
     </PageHeader>
 
     <main v-if="!isBlocked" class="content">
-      <p v-if="viewState === 'loading' && slowLoading" class="ev-slow-note" role="status">読み込みに時間がかかっています。通信状況をご確認ください。</p>
+      <p v-if="viewState === 'loading' && slowLoading && moneyState !== 'failed'" class="ev-slow-note" role="status">読み込みに時間がかかっています。通信状況をご確認ください。</p>
       <div class="summary-card">
         <div class="total-section clickable" @click="scrollToTimeline">
           <span class="label"><span class="event-genre"><GenreIcon :type="eventData.tag" /></span>{{ outstandingLabel }} <span class="arrow-down">履歴を見る ↓</span></span>
-          <h1 class="total-amount">¥{{ outstandingTotal.toLocaleString() }}</h1>
-          <span class="total-sub">立替の合計 ¥{{ eventData.total.toLocaleString() }}</span>
+          <p v-if="moneyState !== 'ready'" class="total-wait" :role="moneyState === 'failed' ? 'alert' : 'status'">{{ moneyState === 'failed' ? '金額を読み込めていません。通信できているか確かめて、画面を開き直してください。' : '金額を読み込んでいます…' }}</p>
+          <template v-else>
+            <h1 class="total-amount">¥{{ outstandingTotal.toLocaleString() }}</h1>
+            <span class="total-sub">立替の合計 ¥{{ eventData.total.toLocaleString() }}</span>
 
-          <div class="progress-wrap" v-if="settlementProgress.total > 0">
-            <div class="progress-bar"><div class="progress-fill" :style="{ width: settlementProgress.percent + '%' }"></div></div>
-            <span class="progress-text">{{ settlementProgress.done }}/{{ settlementProgress.total }}件 精算済み（{{ settlementProgress.percent }}%）</span>
-          </div>
+            <div class="progress-wrap" v-if="settlementProgress.total > 0">
+              <div class="progress-bar"><div class="progress-fill" :style="{ width: settlementProgress.percent + '%' }"></div></div>
+              <span class="progress-text">{{ settlementProgress.done }}/{{ settlementProgress.total }}件 精算済み（{{ settlementProgress.percent }}%）</span>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -113,7 +116,7 @@
         </div>
 
         <div class="timeline">
-          <div v-if="filteredHistory.length === 0" class="empty-state">該当する履歴はありません</div>
+          <div v-if="filteredHistory.length === 0" class="empty-state">{{ historyEmptyText }}</div>
           
           <div class="timeline-item" v-for="history in filteredHistory" :key="history.id" @click="openHistoryDetail(history)">
             <div class="timeline-line"></div>
@@ -150,7 +153,8 @@
         </div>
       </div>
 
-      <div class="participants-card">
+      <!-- 参加者が読めるまでは「0名」と出さず、欄ごと出さない -->
+      <div v-if="eventData.participants.length" class="participants-card">
         <div class="participants-section" @click="openParticipants">
           <div class="participants-header">
             <span class="label">参加者 ({{ eventData.participants.length }}名)</span>
@@ -449,6 +453,7 @@ import { getMyName } from '@/lib/userName';
 import { eventEndState, endByMe } from '@/lib/eventEnd';
 import { payerNameOf as payerNameFrom } from '@/lib/payerName.js';
 import { markTrailDone } from '@/lib/trailProgressSignal.js';
+import { combinedLoadState, failureReason, isUnknownEmpty, serverReason } from '@/lib/failureReason';
 import { publishPaymentAddedNotifications } from '@/lib/paymentAddedNotifications.js';
 import { UNPAID_PATCH } from '@/lib/transactionPatch';
 import { settleTargetsOf } from '@/lib/settleTargets';
@@ -568,7 +573,7 @@ const saveEventEdit = async () => {
     showToast('イベントを更新しました');
   } catch (e) {
     console.error('イベント更新エラー:', e);
-    showAlert('error', 'エラー', '更新に失敗しました。電波状況を確認してください。');
+    showAlert('error', '保存できませんでした', failureReason(e));
   }
 };
 
@@ -589,7 +594,9 @@ const openParticipants = async () => {
     const map = {};
     for (const p of eventData.value.participants) {
       if (p.isMe) continue;
-      map[p.id] = friends.has(p.id) ? 'friend' : (requested.has(p.id) ? 'requested' : 'none');
+      if (friends.has(p.id)) map[p.id] = 'friend';
+      else if (requested.has(p.id)) map[p.id] = 'requested';
+      else if (!isUnknownEmpty(friendsSnap) && !isUnknownEmpty(reqSnap)) map[p.id] = 'none'; // 読めていないうちは申請のボタンを出さない
     }
     friendStatus.value = map;
   } catch (e) { console.error('フレンド状態の取得エラー:', e); }
@@ -622,11 +629,18 @@ const sendFriendRequestTo = async (p) => {
 // 自分がこのイベントから抜けられるかを判断する。
 // 未精算の数え方と、できない理由の文言は src/lib/eventMembership.js に集約している。
 const leaving = ref(false);
-const exitState = computed(() => eventExitState({
-  event: eventData.value,
-  myUid: auth.currentUser?.uid || '',
-  outstanding: myOutstanding(eventData.value.history, auth.currentUser?.uid || ''),
-}));
+const exitState = computed(() => {
+  const state = eventExitState({
+    event: eventData.value,
+    myUid: auth.currentUser?.uid || '',
+    outstanding: myOutstanding(eventData.value.history, auth.currentUser?.uid || ''),
+  });
+  // 残っている支払いが見えていないうちは、無いものとして退出させない
+  if (!state.canLeave || moneyState.value === 'ready') return state;
+  return { ...state, canLeave: false, message: moneyState.value === 'failed'
+    ? '支払いの状況を読み込めていません。通信できているか確かめて、画面を開き直してください。'
+    : '支払いの状況を読み込んでいます' };
+});
 
 const leaveEvent = () => {
   const myUid = auth.currentUser?.uid;
@@ -655,7 +669,7 @@ const leaveEvent = () => {
         router.push('/event');
       } catch (error) {
         console.error('イベント退出エラー:', error);
-        showAlert('error', '退出できませんでした', '電波状況を確認して、もう一度お試しください。');
+        showAlert('error', '退出できませんでした', failureReason(error));
       } finally {
         leaving.value = false;
       }
@@ -711,6 +725,15 @@ const eventData = ref(initialEventData());
 //    通信が遅いだけでは変えない（明示のエラーか、文書が無いと分かったときだけ変える）。
 //    止めるときは、残っていたデータと購読を片付け、操作ボタンを出さない。読み取りのルールは変えていない。
 const viewState = ref(EVENT_VIEW.LOADING);
+// 金額と「ありません」は、サーバーの内容を一度確かめてから出す。
+// 端末には自分の取引だけが残っていることがあり、それで計算すると全員分の額と食い違う。
+const loadState = ref({ history: 'loading', tx: 'loading', legs: 'loading' }); // 'loading' / 'failed' / 'ready'
+const setLoadState = (key, value) => { loadState.value = { ...loadState.value, [key]: value }; };
+const noteLoaded = (key, snap) => {
+  if (!snap.metadata?.fromCache) setLoadState(key, 'ready');
+  else if (loadState.value[key] !== 'ready' && isUnknownEmpty(snap)) setLoadState(key, 'failed');
+};
+const moneyState = computed(() => combinedLoadState(Object.values(loadState.value)));
 const slowLoading = ref(false);
 let slowTimer = null;
 const blockedMessage = computed(() => eventViewMessage(viewState.value));
@@ -718,10 +741,8 @@ const isBlocked = computed(() => isBlockedState(viewState.value));
 const resetEventData = () => {
   eventData.value = { ...initialEventData(), name: '' };
   rawHistory.value = [];
-  historyLoaded.value = false;
   txById.value = {};
-  txLoaded.value = false;
-  txSynced.value = false;
+  loadState.value = { history: 'loading', tx: 'loading', legs: 'loading' };
 };
 const blockView = (state) => {
   if (viewState.value === state) return;
@@ -775,6 +796,8 @@ const filteredHistory = computed(() => {
   });
   return result.sort((a, b) => histSort.value === 'new' ? b.timestamp - a.timestamp : a.timestamp - b.timestamp);
 });
+
+const historyEmptyText = computed(() => ({ loading: '履歴を読み込んでいます', failed: '履歴を読み込めていません' }[loadState.value.history] || '該当する履歴はありません'));
 
 const unpaidItems = computed(() => eventData.value.history.filter(h => h.status === 'unpaid'));
 const hasUnpaidTransactions = computed(() => Object.values(txById.value || {})
@@ -893,7 +916,7 @@ const openHistoryDetail = (h) => {
 // （端末に残っていた一部だけが先に届くことがある。全部そろうまでは「記録が無い」と出さない）
 const selectedTargets = computed(() => {
   const targets = settleTargetsOf(selectedHistory.value, txById.value, auth.currentUser?.uid, eventData.value.participants);
-  return targets.length || txSynced.value ? targets : null;
+  return targets.length || txLoaded.value ? targets : null;
 });
 // 選んだ1件の支払い画面へ送る。記録・相手の確認・お知らせはその画面が受け持つ
 const openSettleTarget = (target) => {
@@ -1011,7 +1034,8 @@ const deletePayment = (h) => {
       // 削除前に取引の中身を控える（復元用）
       const txSnapshots = [];
       for (const tid of (h.transactionIds || [])) {
-        try { const t = await getDoc(doc(db, "transactions", tid)); if (t.exists()) txSnapshots.push(t.data()); } catch (e) {}
+        try { const t = await getDoc(doc(db, "transactions", tid)); if (t.exists()) txSnapshots.push(t.data()); }
+        catch (e) { if (e?.code !== 'permission-denied') throw e; } // すでに無い取引は「権限なし」で返る。それ以外の失敗なら消さずに止める
       }
       // 🌟 共有ゴミ箱に控えを保存（両当事者が見られる・7日以内なら作り直して復元できる）
       let trashDocId = null;
@@ -1040,7 +1064,12 @@ const deletePayment = (h) => {
             transactionSnapshots: txSnapshots,
           });
           trashDocId = trashRef.id;
-        } catch (e) { console.error('ゴミ箱への控え保存に失敗:', e); }
+        } catch (e) {
+          // 控えが無いまま消すと、二度と元に戻せない
+          console.error('控えの保存に失敗:', e);
+          showAlert('error', '支払いを削除しませんでした', `元に戻すための控えを保存できませんでした。${failureReason(e)}`);
+          return;
+        }
       }
       // 実際に削除
       for (const tid of (h.transactionIds || [])) {
@@ -1053,7 +1082,7 @@ const deletePayment = (h) => {
       showToast('支払いを削除しました（相手に確認の通知を送りました）');
     } catch (e) {
       console.error('支払い削除エラー:', e);
-      showAlert('error', 'エラー', '支払いの削除に失敗しました。');
+      showAlert('error', '支払いを削除できませんでした', failureReason(e));
     }
   }, { confirmText: '削除', cancelText: 'やめる', withReason: true, reasonPlaceholder: '削除の理由を書けます（任意・相手に届きます）' });
 };
@@ -1067,7 +1096,7 @@ const markAsCompleted = (id) => {
   const hist = eventData.value.history.find(h => h.id === id);
   if (!hist) return;
   if (historyUsesNetSettlement(hist)) { explainLockedHistory(); return; }
-  const hasTransactions = !txSynced.value || (hist.transactionIds || []).some((tid) => txById.value[tid]);
+  const hasTransactions = !txLoaded.value || (hist.transactionIds || []).some((tid) => txById.value[tid]);
   if (hasTransactions || !isMyPayment(hist)) {
     showAlert('info', 'まとめて完了にはできません', '立て替えた人が、受け取った相手を選んで1人分ずつ記録してください。');
     return;
@@ -1090,7 +1119,7 @@ const doMarkAsCompleted = async (hist) => {
     showToast('精算済みにしました');
   } catch (error) {
     console.error("更新エラー:", error);
-    showAlert('error', '更新エラー', '決済の更新に失敗しました。電波状況を確認してください。');
+    showAlert('error', '精算済みにできませんでした', failureReason(error));
   } finally {
     moneyBusy.value = false;
   }
@@ -1115,7 +1144,7 @@ const doRevertSettlement = async (hist) => {
     const myUid = auth.currentUser?.uid;
     const myNm = myName.value || '立替者';
     // 取引が消えている古い立て替えは、履歴の印だけを戻す（無い取引への書き込みで全体が止まるのを防ぐ）
-    const txIds = (hist.transactionIds || []).filter((tid) => !txSynced.value || txById.value[tid]);
+    const txIds = (hist.transactionIds || []).filter((tid) => !txLoaded.value || txById.value[tid]);
     for (const tid of txIds) {
       // 未精算に戻すので、通常精算の差し引き記録（相殺の内訳）も消す。
       // 立替者本人が取り消す操作で、相手との食い違いではないため確認の印は付けない。
@@ -1136,7 +1165,7 @@ const doRevertSettlement = async (hist) => {
     showToast('未精算に戻しました');
   } catch (error) {
     console.error('未精算戻しエラー:', error);
-    showAlert('error', 'エラー', '未精算に戻せませんでした。電波状況を確認してください。');
+    showAlert('error', '未精算に戻せませんでした', failureReason(error));
   } finally {
     moneyBusy.value = false;
   }
@@ -1341,7 +1370,7 @@ const addHistory = async (newPayment) => {
     setTimeout(scrollToTimeline, 300);
   } catch (error) {
     console.error("❌ 保存失敗:", error);
-    showAlert('error', '保存エラー', 'データの保存に失敗しました。');
+    showAlert('error', '支払いを保存できませんでした', `${failureReason(error)}編集していた場合は、立て替え履歴の金額と内訳も確かめてください。`);
   } finally {
     moneyBusy.value = false;
   }
@@ -1357,10 +1386,9 @@ let unsubTx = null;
 // 🌟 履歴（Firestoreの生データ）と、このイベントの取引の状態を別々に持つ。
 //    どちらが更新されても人ごとの精算状況を作り直す（下の watch）。
 const rawHistory = ref([]);
-const historyLoaded = ref(false);
+const historyLoaded = computed(() => loadState.value.history === 'ready');
 const txById = ref({});
-const txLoaded = ref(false);
-const txSynced = ref(false); // 端末の控えだけでなく、サーバーの返事まで届いたか
+const txLoaded = computed(() => loadState.value.tx === 'ready'); // 端末の控えだけでなく、サーバーの返事まで届いたか
 const settlementPlan = ref(null);
 const settlementLegs = ref([]);
 const settlementPlanLoaded = ref(false);
@@ -1389,7 +1417,7 @@ const localNetSettlement = computed(() => {
       error: '',
     };
   } catch (error) {
-    return { result: null, error: error?.message || '精算額を計算できませんでした。' };
+    return { result: null, error: serverReason(error, '精算額を計算できませんでした。') };
   }
 });
 
@@ -1457,7 +1485,8 @@ const filteredNetSettlementRows = computed(() => netSettlementRows.value
   .sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed')));
 
 const settlementEmptyText = computed(() => {
-  if (!txLoaded.value) return '精算額を読み込んでいます';
+  if (moneyState.value === 'failed') return '精算額を読み込めていません';
+  if (moneyState.value === 'loading' || eventData.value.participants.length === 0) return '精算額を読み込んでいます';
   if (settlementFilter.value === 'completed') return '確定した支払いはありません';
   if (settlementFilter.value === 'unpaid') return '現在、まとめて支払う金額はありません';
   return '表示する支払いはありません';
@@ -1484,6 +1513,7 @@ const clearSettlementSubscriptions = () => {
 };
 
 const subscribeSettlementPlan = (planId) => {
+  if (!planId) setLoadState('legs', 'ready'); // まとめて精算をしていないイベント
   if (planId === subscribedSettlementPlanId) return;
   clearSettlementSubscriptions();
   settlementPlan.value = null;
@@ -1494,20 +1524,26 @@ const subscribeSettlementPlan = (planId) => {
     return;
   }
   subscribedSettlementPlanId = planId;
+  setLoadState('legs', 'loading');
   const planRef = doc(db, 'eventSettlementPlans', planId);
-  unsubSettlementPlan = onSnapshot(planRef, (snap) => {
+  unsubSettlementPlan = onSnapshot(planRef, { includeMetadataChanges: true }, (snap) => {
     settlementPlan.value = snap.exists() ? { id: snap.id, ...snap.data() } : null;
-    settlementPlanLoaded.value = true;
+    // 端末に控えが無いだけのときは、まだ読めていない（「以前のまとめて精算です」と案内しない）
+    if (snap.exists() || !snap.metadata?.fromCache) settlementPlanLoaded.value = true;
   }, (error) => {
     settlementPlanLoaded.value = true;
     if (error?.code !== 'permission-denied') console.error('まとめて精算の読込エラー:', error);
   });
-  unsubSettlementLegs = onSnapshot(collection(planRef, 'legs'), (snap) => {
+  unsubSettlementLegs = onSnapshot(collection(planRef, 'legs'), { includeMetadataChanges: true }, (snap) => {
     settlementLegs.value = snap.docs
       .map((leg) => ({ id: leg.id, ...leg.data() }))
       .sort((a, b) => a.id.localeCompare(b.id));
+    noteLoaded('legs', snap);
   }, (error) => {
-    if (error?.code !== 'permission-denied') console.error('まとめて精算の支払い読込エラー:', error);
+    // 見る権限が無い精算（自分が入る前のものなど）は無いものとして、立て替えの履歴から数える
+    if (error?.code === 'permission-denied') { setLoadState('legs', 'ready'); return; }
+    console.error('まとめて精算の支払い読込エラー:', error);
+    setLoadState('legs', 'failed');
   });
 };
 
@@ -1575,7 +1611,7 @@ const startNetSettlement = () => {
         showToast(result.alreadyActive ? '進行中のまとめて精算を表示します' : 'まとめて精算を開始しました');
       } catch (error) {
         console.error('まとめて精算の作成エラー:', error);
-        showAlert('error', '開始できませんでした', error?.message || '画面を開き直して、もう一度お試しください。');
+        showAlert('error', '開始できませんでした', serverReason(error));
       } finally {
         settlementBusy.value = false;
       }
@@ -1614,7 +1650,7 @@ const refreshNetSettlement = () => {
         showToast(result.changed ? '追加分を反映しました' : '追加分はありませんでした');
       } catch (error) {
         console.error('まとめて精算の更新エラー:', error);
-        showAlert('error', '反映できませんでした', error?.message || '画面を開き直して、もう一度お試しください。');
+        showAlert('error', '反映できませんでした', serverReason(error));
       } finally {
         settlementBusy.value = false;
       }
@@ -1642,7 +1678,7 @@ const remindNetSettlementPayment = (row) => {
         showToast('催促を送りました');
       } catch (error) {
         console.error('まとめて精算の催促エラー:', error);
-        showAlert('error', '送れませんでした', '電波状況を確認して、もう一度お試しください。');
+        showAlert('error', '送れませんでした', failureReason(error));
       } finally {
         settlementBusy.value = false;
       }
@@ -1666,7 +1702,7 @@ const reportNetSettlementPayment = (row) => {
         showToast('受取確認を依頼しました');
       } catch (error) {
         console.error('まとめて精算の支払報告エラー:', error);
-        showAlert('error', '報告できませんでした', error?.message || '画面を開き直して、もう一度お試しください。');
+        showAlert('error', '報告できませんでした', serverReason(error));
       } finally {
         settlementBusy.value = false;
       }
@@ -1692,7 +1728,7 @@ const confirmNetSettlementReceipt = (row) => {
         showToast('受け取り済みにしました');
       } catch (error) {
         console.error('まとめて精算の受取確定エラー:', error);
-        showAlert('error', '完了にできませんでした', error?.message || '画面を開き直して、もう一度お試しください。');
+        showAlert('error', '完了にできませんでした', serverReason(error));
       } finally {
         settlementBusy.value = false;
       }
@@ -1720,7 +1756,7 @@ const decideNetSettlement = (row, decision) => {
         showToast(approved ? '受取を確認しました' : '未払いに戻しました');
       } catch (error) {
         console.error('まとめて精算の受取確認エラー:', error);
-        showAlert('error', '確認を保存できませんでした', error?.message || '画面を開き直して、もう一度お試しください。');
+        showAlert('error', '確認を保存できませんでした', serverReason(error));
       } finally {
         settlementBusy.value = false;
       }
@@ -1784,7 +1820,7 @@ onMounted(async () => {
   // 🌟 timestamp（作成日時）の降順（新しい順）で取得
   const q = query(historyRef, orderBy("timestamp", "desc"));
 
-  unsubHistory = onSnapshot(q, (snapshot) => {
+  unsubHistory = onSnapshot(q, { includeMetadataChanges: true }, (snapshot) => {
     const fetched = [];
     snapshot.forEach((docu) => {
       const data = docu.data();
@@ -1810,12 +1846,13 @@ onMounted(async () => {
       });
     });
     rawHistory.value = fetched;
-    historyLoaded.value = true;
+    noteLoaded('history', snapshot);
   }, (err) => {
     // 表示中に参加者から外れた場合は、ここで権限なしになる。
     // 読み込み中なら本体の購読に判断を任せる（存在しないイベントを「表示できない」にしないため）。
     if (err?.code === 'permission-denied') { if (viewState.value === EVENT_VIEW.READY) blockView(EVENT_VIEW.DENIED); return; }
     console.error("履歴監視エラー:", err);
+    setLoadState('history', 'failed');
   });
 
   // --- C. このイベントの取引(transactions)を監視 ---
@@ -1841,11 +1878,11 @@ onMounted(async () => {
       };
     });
     txById.value = map;
-    txLoaded.value = true;
-    if (!snap.metadata?.fromCache) txSynced.value = true;
+    noteLoaded('tx', snap);
   }, (err) => {
     if (err?.code === 'permission-denied') { if (viewState.value === EVENT_VIEW.READY) blockView(EVENT_VIEW.DENIED); return; }
     console.error("取引監視エラー:", err);
+    setLoadState('tx', 'failed');
   });
 });
 
@@ -1899,11 +1936,17 @@ const deleteEventCompletely = async (reason) => {
   const eventId = pageEventId;
   const myUid = auth.currentUser?.uid;
   if (!eventId || !myUid) { router.push('/'); return; }
-  // 画面を離れるのでリスナーを解除
-  unsubscribeAll();
   try {
     // 相手のイベントは消さず、自分の画面からだけ隠す（hiddenBy に自分を追加）
     await updateDoc(doc(db, "events", eventId), { hiddenBy: arrayUnion(myUid) });
+  } catch (e) {
+    console.error('イベントの非表示に失敗:', e);
+    showAlert('error', '非表示にできませんでした', failureReason(e));
+    return;
+  }
+  // 画面を離れるのでリスナーを解除
+  unsubscribeAll();
+  try {
     // ゴミ箱に入れる（7日以内なら復元できる）
     const evTrashRef = await addDoc(collection(db, "users", myUid, "trash"), {
       type: 'event',
@@ -1941,6 +1984,10 @@ const handleEndEvent = () => {
     modals.value.unpaidWarning = true;
     return;
   }
+  if (moneyState.value !== 'ready') { // 残っている支払いが見えていないのに「すべて完了しています」と案内しない
+    showAlert('info', 'まだ終了できません', '支払いの状況を読み込めていません。通信できているか確かめて、もう一度お試しください。');
+    return;
+  }
   const others = endState.value.waiting.filter((id) => id !== myUid.value).length;
   showConfirm(
     'イベントを終了しますか？',
@@ -1971,7 +2018,7 @@ const handleEndEvent = () => {
         showToast(endsEvent ? 'イベントを終了しました' : '終了しました。ほかの参加者には確認が届きます');
       } catch (e) {
         console.error('イベント終了エラー:', e);
-        showAlert('error', 'エラー', 'イベントの終了に失敗しました。');
+        showAlert('error', '終了できませんでした', failureReason(e));
       }
     },
     { type: 'warning', confirmText: '終了する', cancelText: 'やめる' }
@@ -1980,20 +2027,29 @@ const handleEndEvent = () => {
 
 const reopening = ref(false);
 const handleReopenEvent = () => {
-  if (!eventData.value.ended || reopening.value) return;
+  if (!endState.value.endedForMe || reopening.value) return;
+  // 全体が終了していれば全員分、自分だけが終えたのなら自分の分だけを取り消す
+  const forAll = endState.value.endedForAll;
   showConfirm(
     'イベントを再開しますか？',
-    '参加者全員が支払いを追加できる状態に戻します。立て替え履歴と精算済みの記録はそのまま残ります。',
+    forAll
+      ? '参加者全員が支払いを追加できる状態に戻します。立て替え履歴と精算済みの記録はそのまま残ります。'
+      : 'あなたが支払いを追加できる状態に戻します。立て替え履歴と精算済みの記録はそのまま残ります。',
     async () => {
-      if (!eventData.value.ended || reopening.value) return;
+      if (!endState.value.endedForMe || reopening.value) return;
       reopening.value = true;
       try {
-        await updateDoc(doc(db, 'events', pageEventId), { ended: false, endedAt: null });
+        // endedBy を残すと「全員が終えた」と数えられ、再開しても終了済みのままになる
+        const me = auth.currentUser?.uid || '';
+        await updateDoc(doc(db, 'events', pageEventId), forAll
+          ? { ended: false, endedAt: null, endedBy: [] }
+          : { endedBy: arrayRemove(me) });
         eventData.value.ended = false;
+        eventData.value.endedBy = forAll ? [] : (eventData.value.endedBy || []).filter((id) => id !== me);
         showToast('イベントを再開しました');
       } catch (e) {
         console.error('イベント再開エラー:', e);
-        showAlert('error', '再開できませんでした', '通信状況を確認して、もう一度お試しください。精算の記録は変更していません。');
+        showAlert('error', '再開できませんでした', `${failureReason(e)}精算の記録は変わっていません。`);
       } finally {
         reopening.value = false;
       }
@@ -2062,6 +2118,7 @@ const handleDeleteEvent = () => {
 .total-section { text-align: center; }
 .label { font-size: 13px; color: var(--c-text-sub); font-weight: 800; display: flex; justify-content: center; align-items: center; margin-bottom: 8px; }
 .total-amount { font-size: clamp(30px, 9vw, 48px); font-weight: 900; margin: 0; color: var(--c-ink); letter-spacing: -1.5px; overflow-wrap: anywhere; }
+.total-wait { margin: 10px 0 0; font-size: 14px; line-height: 1.7; font-weight: var(--fw-medium); color: var(--c-text-sub); }
 .total-sub { display: block; font-size: 12px; font-weight: 800; color: var(--c-text-faint); margin-top: 6px; }
 .progress-wrap { margin-top: 14px; }
 .progress-bar { height: 8px; background: var(--c-line-bold); border-radius: 999px; overflow: hidden; }

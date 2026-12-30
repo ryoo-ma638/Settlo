@@ -18,8 +18,8 @@
 
       <!-- あなたの承認待ち（相手が「支払った」と申請中・あなたが承認する） -->
       <section class="pend__sec">
-        <h2 class="pend__title">あなたの承認待ち</h2>
-        <div v-if="toApprove.length === 0" class="pend__empty">承認待ちの項目はありません</div>
+        <h2 class="pend__title">あなたが承認</h2>
+        <div v-if="toApprove.length === 0" class="pend__empty">{{ emptyText('approve', 'あなたが承認するものはありません') }}</div>
         <button v-for="t in toApprove" :key="t.id" class="prow" @click="openTx(t)">
           <span class="prow__badge prow__badge--wait">承認待ち</span>
           <span class="prow__main">
@@ -34,7 +34,7 @@
       <!-- 相手の承認待ち（あなたが「支払った」と申請済み・相手の承認待ち） -->
       <section class="pend__sec">
         <h2 class="pend__title">相手の承認待ち</h2>
-        <div v-if="waitingOther.length === 0" class="pend__empty">相手の承認待ちはありません</div>
+        <div v-if="waitingOther.length === 0" class="pend__empty">{{ emptyText('waiting', '相手の承認待ちはありません') }}</div>
         <button v-for="t in waitingOther" :key="t.id" class="prow" @click="openTx(t)">
           <span class="prow__badge prow__badge--sent">申請中</span>
           <span class="prow__main">
@@ -49,7 +49,7 @@
       <!-- 承認・拒否の履歴（消えずに残る） -->
       <section class="pend__sec">
         <h2 class="pend__title">承認・拒否の履歴</h2>
-        <div v-if="history.length === 0" class="pend__empty">まだ履歴はありません</div>
+        <div v-if="history.length === 0" class="pend__empty">{{ emptyText('history', 'まだ履歴はありません') }}</div>
         <div v-for="h in history" :key="h.id" class="hrow">
           <span class="hrow__badge" :class="h.outcome === 'approved' ? 'is-ok' : 'is-ng'">{{ h.outcome === 'approved' ? '承認' : '拒否' }}</span>
           <span class="hrow__text">{{ historyText(h) }}</span>
@@ -67,6 +67,7 @@ import { db, auth } from '@/firebase';
 import { collection, query, where, onSnapshot, doc, getDoc } from 'firebase/firestore';
 import PageHeader from '../components/PageHeader.vue';
 import { formatDate, batchBreakdownText, hasOffset } from '../lib/format';
+import { unknownEmptyWatcher } from '../lib/failureReason';
 
 const router = useRouter();
 const myUid = auth.currentUser?.uid || '';
@@ -75,6 +76,12 @@ const waitingOther = ref([]); // 相手の承認待ち
 const reminded = ref([]);     // 自分が催促されている（早く払ってと促されている）
 const history = ref([]);
 const unsubs = [];
+// 'loading' / 'failed' / 'ready'。読み込めていないのに「ありません」と出さない
+const state = ref({ approve: 'loading', waiting: 'loading', history: 'loading' });
+const setState = (key, value) => { state.value = { ...state.value, [key]: value }; };
+const isUnknown = { approve: unknownEmptyWatcher(), waiting: unknownEmptyWatcher(), history: unknownEmptyWatcher() };
+const emptyText = (key, none) => ({ loading: '読み込み中…', failed: '読み込めていません。通信できているか確かめて、画面を開き直してください。' }[state.value[key]] || none);
+const failedOn = (key) => (error) => { console.error('承認待ちを読み込めませんでした:', error); setState(key, 'failed'); };
 
 const nameCache = {};
 const resolveName = async (uid) => {
@@ -140,11 +147,14 @@ const openTx = (t) => {
 onMounted(() => {
   if (!myUid) return;
   // 自分が受け取る側＝自分が承認する
-  unsubs.push(onSnapshot(query(collection(db, 'transactions'), where('paidToId', '==', myUid)), async (snap) => {
+  unsubs.push(onSnapshot(query(collection(db, 'transactions'), where('paidToId', '==', myUid)), { includeMetadataChanges: true }, async (snap) => {
+    const unknown = isUnknown.approve(snap);
     toApprove.value = groupByBatch(await buildList(snap.docs, 'paidById'));
-  }, () => {}));
+    setState('approve', unknown ? 'failed' : 'ready');
+  }, failedOn('approve')));
   // 自分が支払う側＝「相手の承認待ち」と「催促されている（未払いで催促あり）」の両方を作る
-  unsubs.push(onSnapshot(query(collection(db, 'transactions'), where('paidById', '==', myUid)), async (snap) => {
+  unsubs.push(onSnapshot(query(collection(db, 'transactions'), where('paidById', '==', myUid)), { includeMetadataChanges: true }, async (snap) => {
+    const unknown = isUnknown.waiting(snap);
     const waiting = [], rem = [];
     for (const d of snap.docs) {
       const data = d.data();
@@ -156,12 +166,14 @@ onMounted(() => {
     }
     waitingOther.value = groupByBatch(waiting.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)));
     reminded.value = rem.sort((a, b) => (b.lastRemindedAt?.seconds || 0) - (a.lastRemindedAt?.seconds || 0));
-  }, () => {}));
+    setState('waiting', unknown ? 'failed' : 'ready');
+  }, failedOn('waiting')));
   // 承認・拒否の履歴
-  unsubs.push(onSnapshot(query(collection(db, 'approvalHistory'), where('userId', '==', myUid)), (snap) => {
+  unsubs.push(onSnapshot(query(collection(db, 'approvalHistory'), where('userId', '==', myUid)), { includeMetadataChanges: true }, (snap) => {
     history.value = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-  }, () => {}));
+    setState('history', isUnknown.history(snap) ? 'failed' : 'ready');
+  }, failedOn('history')));
 });
 onUnmounted(() => { unsubs.forEach((u) => u && u()); });
 </script>

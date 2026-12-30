@@ -3,6 +3,9 @@
       <PageHeader title="精算する内容を選ぶ" />
   
       <main class="content">
+        <p v-if="loadState === 'loading'" class="state-text">読み込み中…</p>
+        <p v-else-if="loadState === 'failed'" class="state-text" role="alert">支払いを読み込めていません。通信できているか確かめて、画面を開き直してください。</p>
+        <template v-else>
         <div class="final-card" :class="netBalance >= 0 ? 'receive-bg' : 'pay-bg'">
           <p class="label">{{ netBalance >= 0 ? 'あなたへの未払い（受け取る）' : 'あなたの未払い（支払う）' }}</p>
           <h2 class="amount">¥{{ Math.abs(netBalance).toLocaleString() }}</h2>
@@ -24,12 +27,12 @@
           <div class="comparison-row">
             <div class="comp-box blue-border" :class="{ 'active-box': filterType === 'waiting' }" @click="filterType = 'waiting'">
               <span>受け取る分</span>
-              <strong>¥{{ waitingTotal.toLocaleString() }}</strong>
+              <strong>¥{{ settleWaiting.toLocaleString() }}</strong>
             </div>
             <div class="comp-operator">ー</div>
             <div class="comp-box orange-border" :class="{ 'active-box': filterType === 'pay' }" @click="filterType = 'pay'">
               <span>支払う分</span>
-              <strong>¥{{ unpaidTotal.toLocaleString() }}</strong>
+              <strong>¥{{ settlePay.toLocaleString() }}</strong>
             </div>
           </div>
           <p class="selection-guide">支払いだけ、受け取りだけでも進められます。先に済ませたい明細を残してください。</p>
@@ -80,6 +83,7 @@
             先に済ませたい分を選ぶ
           </button>
         </footer>
+        </template>
       </main>
   
       <Teleport to="body">
@@ -103,6 +107,7 @@
   import PageHeader from '../components/PageHeader.vue';
   import UserAvatar from '../components/UserAvatar.vue';
   import { showToast } from '@/lib/toast';
+  import { isUnknownEmpty } from '@/lib/failureReason';
   import { collapsePendingBatches, PENDING_STATUS } from '@/lib/balance';
   import { batchBreakdownText } from '@/lib/format';
   import { isEventSettlementReserved } from '@/lib/eventSettlementGuard';
@@ -117,8 +122,19 @@ const friendPhoto = ref("");
 const myName = ref("");
 const friendName = ref(String(route.params.name || ""));
 
+// 読み込めていないのに「¥0」と出さない
+const loadState = ref('loading'); // 'loading' / 'failed' / 'ready'
 onMounted(async () => {
+  try {
+    await loadPayments();
+    loadState.value = 'ready';
+  } catch (error) {
+    console.error('精算する支払いを読み込めませんでした:', error);
+    loadState.value = 'failed';
+  }
+});
 
+const loadPayments = async () => {
   const myUid = auth.currentUser?.uid;
   // 🌟 route.params.uid が正しいかチェック
   const friendUid = route.query.uid;
@@ -163,6 +179,7 @@ onMounted(async () => {
         if (t.paidById === friendUid && (t.status || 'unpaid') !== 'completed' && !isEventSettlementReserved(t)) list.push(toRow(d.id, t, 'waiting'));
       });
       const paySnap = await getDocs(query(collection(db, "transactions"), where("paidById", "==", myUid)));
+      if (isUnknownEmpty(recvSnap) || isUnknownEmpty(paySnap)) throw new Error('通信できていないため、支払いの有無が分からない');
       paySnap.forEach((d) => {
         const t = d.data();
         if (t.paidToId === friendUid && (t.status || 'unpaid') !== 'completed' && !isEventSettlementReserved(t)) list.push(toRow(d.id, t, 'pay'));
@@ -183,7 +200,7 @@ onMounted(async () => {
       });
     }
   }
-});
+};
   
   // 🌟 実データを onMounted で投入する（初期は空）
   const allEvents = ref([]);
@@ -253,6 +270,7 @@ onMounted(async () => {
   </script>
   
   <style scoped>
+  .state-text { padding: 32px 20px; text-align: center; font-size: 14px; line-height: 1.7; color: var(--c-text-sub); }
   .combined-container { background: var(--c-bg); width: 100%; box-sizing: border-box; }
   /* 下部ナビに最後のボタンが隠れないよう、ナビの高さぶん余白を取る */
   .content { padding: 8px var(--pad) calc(var(--nav-h) + 28px); box-sizing: border-box; }

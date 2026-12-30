@@ -11,7 +11,7 @@ export const io={subscriptions:[],pushes:[],writes:[],writePlan:[],writeResolver
 export const auth={currentUser:{uid:'me'}},db={};
 export const useRoute=()=>route,useRouter=()=>({push:r=>io.pushes.push(r)});
 export const collection=(_,...p)=>p,doc=collection,where=(...a)=>a,query=(ref,...filters)=>({ref,filters});
-export const onSnapshot=(q,success,error)=>{const s={q,success,error,closed:false};io.subscriptions.push(s);return ()=>s.closed=true;};
+export const onSnapshot=(q,_options,success,error)=>{const s={q,success,error,closed:false};io.subscriptions.push(s);return ()=>s.closed=true;};
 export const updateDoc=(...a)=>{io.writes.push(a);const p=io.writePlan.shift();if(p==='reject')return Promise.reject(Error('offline'));if(p==='hold')return new Promise(r=>io.writeResolvers.push(r));return Promise.resolve();};
 export const arrayUnion=(...a)=>a;
 export const formatDate=()=>'',avatarColor=()=>'',avatarInitial=()=>'';
@@ -22,6 +22,7 @@ export default {};
 const realModules = {
   vue: import.meta.resolve('vue'),
   '@/lib/selfName': new URL('../src/lib/selfName.js', import.meta.url).href,
+  '@/lib/failureReason': new URL('../src/lib/failureReason.js', import.meta.url).href,
 };
 const { io, route } = await import(mockUrl);
 async function component(path) {

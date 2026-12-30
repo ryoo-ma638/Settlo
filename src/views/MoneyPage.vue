@@ -11,8 +11,12 @@
         <button class="seg__item" data-tour="pay-settle" :class="{ 'is-active': currentTab === 'settle' }" @click="currentTab = 'settle'">まとめて</button>
       </div>
 
+      <!-- 読み込めていないのに「¥0」「ありません」と出さない。
+           差し引きは受け取る側と支払う側の両方から作るので、片方でも欠けたら金額を出さない。 -->
+      <div v-if="loadFailed" class="empty-box" role="alert">支払い状況を読み込めていません。通信できているか確かめて、画面を開き直してください。</div>
+
       <!-- 入金待ち：大きい数字 -->
-      <div v-if="currentTab === 'waiting'">
+      <div v-else-if="currentTab === 'waiting'">
         <SkeletonRows v-if="loading" :rows="1" />
         <div v-else class="summary summary--receive">
           <p class="summary__label">{{ receiveHeadline.caption }}</p>
@@ -50,7 +54,7 @@
       <!-- どのタブでも同じ説明になる案内は、タブの外に1か所だけ置く。
            タブごとに同じ文を置くと、切り替えるたび同じ説明を読み直させることになる。 -->
       <template v-if="currentTab !== 'settle'">
-        <p v-if="!loading && (overviewIssues.length || loadFailed)" class="overview-warning" role="status">一部の取引を確認できないため、確認できた分を表示しています。</p>
+        <p v-if="!loading && !loadFailed && overviewIssues.length" class="overview-warning" role="status">一部の取引を確認できないため、確認できた分を表示しています。</p>
 
         <!-- 同じ相手に「受け取る」と「支払う」の両方があると、この一覧の額面と
              「まとめて」の差し引きが違う数字になる。どちらが本当か分からなくなるので、
@@ -72,7 +76,7 @@
       </template>
 
       <!-- 入金待ち：一覧 -->
-      <div v-if="currentTab === 'waiting'">
+      <div v-if="currentTab === 'waiting' && !loadFailed">
         <!-- 🌟 あなたの承認が必要（相手が支払い済みでリクエスト中） -->
         <template v-if="!loading && receivableAwaiting.length">
           <h2 class="money__section money__section--action">承認待ち・あなたの承認が必要（{{ receivableAwaiting.length }}件）</h2>
@@ -155,7 +159,7 @@
       </div>
 
       <!-- 未払い：一覧 -->
-      <div v-else-if="currentTab === 'unpaid'">
+      <div v-else-if="currentTab === 'unpaid' && !loadFailed">
         <!-- 🌟 リクエスト済み（自分が支払い済み・相手の承認待ち） -->
         <template v-if="!loading && payableAwaiting.length">
           <h2 class="money__section">リクエスト済み・相手の承認待ち（{{ payableAwaiting.length }}件）</h2>
@@ -237,7 +241,7 @@
       </div>
 
       <!-- まとめて（全イベント横断・人ごと） -->
-      <div v-else-if="currentTab === 'settle'">
+      <div v-else-if="currentTab === 'settle' && !loadFailed">
         <p class="settle__lead">全部のイベントを合算した、その人との差し引きです。タップでまとめて精算できます。イベント側でまとめて精算を始めると、そのイベントの分はここから外れて金額が変わります。</p>
         <SkeletonRows v-if="loading" :rows="3" />
         <div v-else-if="settleByPerson.length === 0" class="empty-box">まとめて精算できる相手はいません</div>
@@ -279,6 +283,7 @@ import { formatDate } from '../lib/format'
 import { balancesByPerson, eventPortionByPerson } from '../lib/balance'
 import { eventSettlementRouteOf } from '../lib/eventSettlementGuard'
 import { actionablePaymentItems, buildPaymentOverview, headlineOf } from '../lib/paymentOverview.js'
+import { unknownEmptyWatcher } from '../lib/failureReason'
 
 const route = useRoute()
 const router = useRouter()
@@ -289,7 +294,8 @@ const receivingTransactions = ref([])
 const payingTransactions = ref([])
 const receiveReady = ref(false)
 const payReady = ref(false)
-const loadFailed = ref(false)
+const failed = ref({}) // 受け取る側・支払う側のどちらが読めていないか
+const loadFailed = computed(() => Object.values(failed.value).some(Boolean))
 const loading = computed(() => !receiveReady.value || !payReady.value)
 const paymentOverview = computed(() => buildPaymentOverview(
   [...receivingTransactions.value, ...payingTransactions.value], summaryUid.value,
@@ -365,7 +371,8 @@ const eventPortionText = (uid) => {
 // 🌟 受け取る分と支払う分の両方がある相手。
 //    この人たちは「1件ずつの額面」と「差し引き」で金額が変わるので、
 //    どちらが本当か分からなくなる。違いが出るときだけ理由を出す。
-const offsettablePeople = computed(() =>
+//    読めていない側があるときは差し引きが合わないので、案内も出さない。
+const offsettablePeople = computed(() => loadFailed.value ? [] :
   settleByPerson.value.filter((m) => (m.receive || 0) > 0 && (m.pay || 0) > 0)
 )
 const offsetHintText = computed(() => {
@@ -447,13 +454,16 @@ onMounted(() => {
     payingTransactions.value = []
     receiveReady.value = !myUid
     payReady.value = !myUid
-    loadFailed.value = false
+    failed.value = {}
     if (!myUid) return
 
-    const watchSide = (field, target, ready) => onSnapshot(
+    const watchSide = (field, target, ready, isUnknown = unknownEmptyWatcher()) => onSnapshot(
       query(collection(db, 'transactions'), where(field, '==', myUid)),
+      { includeMetadataChanges: true },
       (snapshot) => {
         if (version !== subscriptionVersion) return
+        // サーバーにつながらないときの空の結果は「0円」ではない。つながると同じ購読に続きが届く
+        failed.value = { ...failed.value, [field]: isUnknown(snapshot) }
         target.value = snapshot.docs.map((transactionDoc) => ({ ...transactionDoc.data(), id: transactionDoc.id }))
         ready.value = true
         const opposite = field === 'paidToId' ? 'paidById' : 'paidToId'
@@ -462,7 +472,7 @@ onMounted(() => {
       (error) => {
         if (version !== subscriptionVersion) return
         console.error('支払い状況を取得できませんでした:', error)
-        loadFailed.value = true
+        failed.value = { ...failed.value, [field]: true }
         ready.value = true
       },
     )

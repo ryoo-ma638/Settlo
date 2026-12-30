@@ -4,6 +4,7 @@ import * as Vue from 'vue';
 import * as save from '../../src/lib/batchPaymentSave.js';
 import * as states from '../../src/lib/batchStates.js';
 import { evenShares } from '../../src/lib/evenShares.js';
+import { todayInputValue, yenDigits } from '../../src/lib/format.js';
 
 export const people = [{ id: 'a', name: '参加者A' }, { id: 'b', name: '参加者B' }, { id: 'c', name: '参加者C' }];
 export const clone = value => JSON.parse(JSON.stringify(value));
@@ -53,7 +54,7 @@ export function loadModal({ storage = memoryStorage(), ocr = async () => ({ data
   const source = readFileSync(new URL('../../src/components/AddPaymentModal.vue', import.meta.url), 'utf8');
   const content = compileScript(parse(source).descriptor, { id: 'receipt-test' }).content;
   const script = content.replace(/^import .*;?\s*$/gm, '').replace('export default', 'return');
-  const bindings = { ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, ...save, ...states, evenShares, publishPaymentAddedNotifications: async () => ({ createdCount: 0 }), BaseModal: {}, MessageField: {}, GenreIcon: {}, UserAvatar: {}, ReceiptResultCard: {}, app: {}, getFunctions: () => ({}), httpsCallable: () => ocr,
+  const bindings = { ref: Vue.ref, computed: Vue.computed, reactive: Vue.reactive, watch: Vue.watch, ...save, ...states, evenShares, todayInputValue, yenDigits, publishPaymentAddedNotifications: async () => ({ createdCount: 0 }), BaseModal: {}, MessageField: {}, GenreIcon: {}, UserAvatar: {}, ReceiptResultCard: {}, app: {}, getFunctions: () => ({}), httpsCallable: () => ocr,
     sessionStorage: storage, FileReader: class { readAsDataURL(file) { this.result = file.name; queueMicrotask(() => this.onload()); } }, ...overrides };
   const component = new Function(...Object.keys(bindings), script)(...Object.values(bindings));
   const props = Vue.reactive({ isOpen: true, participants: clone(people), myName: '参加者C', myUid: 'c', editData: null, eventId: 'demo-event', eventName: '検証イベント', eventEnded: false, ...extra });

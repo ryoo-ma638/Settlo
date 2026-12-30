@@ -54,7 +54,7 @@
           </div>
 
           <GuestTryCard v-show="!isGuest || panelTab === 'try'" @start="showAssistant = false" @skip="onSkipTrail" />
-          <ActionGuide v-show="!isGuest || panelTab === 'guide'" :actions="guideActions" @navigate="showAssistant = false" />
+          <ActionGuide v-show="!isGuest || panelTab === 'guide'" :actions="guideActions" :state="guideState" @navigate="showAssistant = false" />
         </div>
       </div>
     </transition>
@@ -62,6 +62,7 @@
 </template>
 
 <script setup>
+import { pendingApprovals } from '@/lib/guideActions';
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import NotificationIcon from './NotificationIcon.vue';
@@ -85,7 +86,7 @@ const chatUnread = ref(0); // チャットの合計未読件数
 const pendingCount = ref(0); // 承認待ち（自分が承認する側）の件数
 
 // お支払いアシスタント（全ページ共通・アイコンから開閉）
-const { actions: guideActions } = useGuideActions();
+const { actions: guideActions, state: guideState } = useGuideActions();
 const showAssistant = ref(false);
 
 // 🌟 お試しで入った人に、最初に押す場所を分からせる。
@@ -158,7 +159,7 @@ onMounted(() => {
       // 承認待ち（自分が受け取る側で、相手が「支払った」と申請中＝自分の承認待ち）
       const pq = query(collection(db, "transactions"), where("paidToId", "==", user.uid));
       onSnapshot(pq, (snap) => {
-        pendingCount.value = snap.docs.filter((d) => d.data().status === "awaiting_approval").length;
+        pendingCount.value = pendingApprovals(snap.docs.map((d) => ({ id: d.id, ...d.data() }))).length;
       }, () => {});
     }
   });

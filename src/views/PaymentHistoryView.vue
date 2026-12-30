@@ -11,7 +11,8 @@
         </div>
   
         <div class="history-list-area">
-          <SkeletonRows v-if="loading" :rows="6" />
+          <div v-if="loadFailed" class="empty-box" role="alert">履歴の一部か全部を読み込めていません。通信できているか確かめて、画面を開き直してください。</div>
+          <SkeletonRows v-else-if="loading" :rows="6" />
           <button
             v-for="item in filteredHistory"
             :key="item.id"
@@ -37,7 +38,7 @@
             </span>
           </button>
 
-          <div v-if="!loading && filteredHistory.length === 0" class="empty-box">
+          <div v-if="!loading && !loadFailed && filteredHistory.length === 0" class="empty-box">
             該当する履歴がありません
           </div>
         </div>
@@ -55,12 +56,15 @@ import PageHeader from '@/components/PageHeader.vue';
 import SkeletonRows from '@/components/SkeletonRows.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import { formatDate } from '@/lib/format';
+import { unknownEmptyWatcher } from '@/lib/failureReason';
 import { eventSettlementRouteOf, eventSettlementStatusLabel, isEventSettlementReserved } from '@/lib/eventSettlementGuard';
 
 const router = useRouter(); // ルーターを準備
 const currentFilter = ref('all');
 const historyData = ref([]);
 const loading = ref(true); // 履歴の初回読込中は true（スケルトン表示）
+const failed = ref({}); // 払う側・受け取る側のどちらかでも読めていなければ、一覧がそろっていないと出す
+const loadFailed = computed(() => Object.values(failed.value).some(Boolean));
 
 // 🌟 修正ポイント：フォーマット関数を onMounted より「上」に配置！（これでエラーが消えます）
 const formatFullDate = (timestamp) => formatDate(timestamp) || "日付未定";
@@ -89,6 +93,8 @@ onMounted(() => {
     // 🌟 複合インデックス不要・確実に「自分関連の全取引」をリアルタイム取得（払う側＋受け取る側）
     const payMap = {};   // 自分が払う側
     const recvMap = {};  // 自分が受け取る側
+    const isPayUnknown = unknownEmptyWatcher();
+    const isReceiveUnknown = unknownEmptyWatcher();
 
     const rebuild = () => {
       historyData.value = [...Object.values(payMap), ...Object.values(recvMap)]
@@ -96,7 +102,8 @@ onMounted(() => {
       loading.value = false; // 最初のスナップショットが届いたらスケルトン解除
     };
 
-    onSnapshot(query(collection(db, "transactions"), where("paidById", "==", myUid)), async (snap) => {
+    onSnapshot(query(collection(db, "transactions"), where("paidById", "==", myUid)), { includeMetadataChanges: true }, async (snap) => {
+      failed.value = { ...failed.value, pay: isPayUnknown(snap) };
       const ids = new Set();
       for (const d of snap.docs) {
         ids.add(d.id);
@@ -113,9 +120,14 @@ onMounted(() => {
       }
       Object.keys(payMap).forEach((id) => { if (!ids.has(id)) delete payMap[id]; });
       rebuild();
+    }, (error) => {
+      console.error('支払い履歴を読み込めませんでした:', error);
+      failed.value = { ...failed.value, pay: true };
+      loading.value = false;
     });
 
-    onSnapshot(query(collection(db, "transactions"), where("paidToId", "==", myUid)), async (snap) => {
+    onSnapshot(query(collection(db, "transactions"), where("paidToId", "==", myUid)), { includeMetadataChanges: true }, async (snap) => {
+      failed.value = { ...failed.value, receive: isReceiveUnknown(snap) };
       const ids = new Set();
       for (const d of snap.docs) {
         ids.add(d.id);
@@ -132,6 +144,10 @@ onMounted(() => {
       }
       Object.keys(recvMap).forEach((id) => { if (!ids.has(id)) delete recvMap[id]; });
       rebuild();
+    }, (error) => {
+      console.error('支払い履歴を読み込めませんでした:', error);
+      failed.value = { ...failed.value, receive: true };
+      loading.value = false;
     });
   });
 });

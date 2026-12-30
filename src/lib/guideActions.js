@@ -8,13 +8,34 @@ import { isEventSettlementReserved } from './eventSettlementGuard.js';
 // 押しても操作できない決済の詳細へ着いてしまう。
 const yen = (v) => `¥${(Number(v) || 0).toLocaleString()}`;
 
+// 2件以上（相殺に使った逆向きの分も数える）をまとめた精算か
+export function isMultiBatch(batch) {
+  return !!batch && !!batch.id && (Number(batch.count) || 1) + (Number(batch.counterCount) || 0) > 1;
+}
+
+// 自分の承認を待っている用事を、1つの精算につき1つにまとめる。
+// 取引ごとに並べると、同じ精算が何行にも分かれ、金額も相殺前のものになる。
+export function pendingApprovals(list = []) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if ((item.status || 'unpaid') !== 'awaiting_approval') continue;
+    const batch = item.settlementBatch;
+    if (!isMultiBatch(batch)) { out.push({ ...item, to: `/payment-detail/waiting-${item.id}` }); continue; }
+    if (seen.has(batch.id)) continue;
+    seen.add(batch.id);
+    out.push({ ...item, amount: Number(batch.net) || 0, to: `/payment-detail/waiting-batch-${batch.id}` });
+  }
+  return out;
+}
+
 export function buildGuideActions(receiveList = [], payList = []) {
   const recv = (Array.isArray(receiveList) ? receiveList : []).filter((i) => !isEventSettlementReserved(i));
   const pay = (Array.isArray(payList) ? payList : []).filter((i) => !isEventSettlementReserved(i));
   const acts = [];
   // ① 相手が支払い済みで、自分の承認待ち（相手を待たせている＝最優先）
-  recv.filter((i) => i.status === 'awaiting_approval').forEach((i) => {
-    acts.push({ kind: 'approve', text: `${i.name}さんの支払い ${yen(i.amount)} を承認してください`, cta: '承認する', to: `/payment-detail/waiting-${i.id}` });
+  pendingApprovals(recv).forEach((i) => {
+    acts.push({ kind: 'approve', text: `${i.name}さんの支払い ${yen(i.amount)} を承認してください`, cta: '承認する', to: i.to });
   });
   // ② 自分の未払い（払う）
   pay.filter((i) => i.status === 'unpaid').forEach((i) => {

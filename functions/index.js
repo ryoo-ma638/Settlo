@@ -353,6 +353,7 @@ exports.calculateSettlement = onCall(
       };
 
     } catch (error) {
+      if (error instanceof HttpsError) throw error; // 「見つからない」「参加者だけ」の理由はそのまま返す
       console.error("精算エラー:", error);
       throw new HttpsError("internal", "精算計算中にエラーが発生しました。");
     }

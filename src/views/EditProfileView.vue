@@ -66,6 +66,7 @@ import { useRouter } from "vue-router";
 import PageHeader from "../components/PageHeader.vue";
 import BaseModal from "../components/BaseModal.vue";
 import { clearUserNameCache } from "@/lib/userName";
+import { failureReason } from '@/lib/failureReason';
 import UserAvatar from "@/components/UserAvatar.vue";
 
 const router = useRouter();
@@ -175,7 +176,7 @@ const saveProfile = async () => {
     showModal('success', '保存しました', 'プロフィールを更新しました！', () => router.replace("/mypage"));
   } catch (error) {
     console.error("❌ 保存エラー:", error);
-    showModal('error', '保存に失敗しました', '電波状況を確認してもう一度お試しください。');
+    showModal('error', '保存できませんでした', failureReason(error));
   } finally {
     saving.value = false;
   }

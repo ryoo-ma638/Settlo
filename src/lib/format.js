@@ -57,3 +57,16 @@ export function batchBreakdownText(batch, viewerUid) {
   const n = (c) => (Number(c) > 0 ? `${c}件 ` : '');
   return `対象${n(batch.count)}${yen(batch.gross)} のうち、${side}${n(batch.counterCount)}${yen(batch.offset)} と相殺 → 実質 ${yen(batch.net)} の${result}`;
 }
+
+// 日付の入力欄（type="date"）に入れる今日の日付。端末の時刻で作る。
+// toISOString() は世界標準時なので、日本では朝9時まで前日になる。
+export function todayInputValue(now = new Date()) {
+  const two = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+
+// 金額の入力欄に入った文字から、数字だけを残す（全角も半角にする。上限は8桁）。
+// 「1,000」のままだと計算で数として読めず、合計が壊れる。
+export function yenDigits(value) {
+  return String(value ?? '').normalize('NFKC').replace(/\D/g, '').slice(0, 8);
+}

@@ -4,7 +4,7 @@
 
     <!-- お支払い状況（ツアーの案内対象） -->
     <section data-tour="home-status">
-      <div v-if="summaryError" class="ongoing__empty" role="alert">支払い状況を読み込めませんでした。画面を開き直してください。</div>
+      <div v-if="summaryError" class="ongoing__empty" role="alert">支払い状況を読み込めていません。通信できているか確かめて、画面を開き直してください。</div>
       <PaymentCarousel v-else :summary="paymentSummary" :overview="paymentOverview" :loading="summaryLoading" />
     </section>
 
@@ -26,7 +26,8 @@
             @handled="onInviteHandled"
           />
 
-          <div v-if="ongoingEvents.length === 0 && pendingInvites.length === 0" class="ongoing__empty">
+          <div v-if="eventsFailed" class="ongoing__empty" role="alert">イベントを読み込めていません。通信できているか確かめて、画面を開き直してください。</div>
+          <div v-else-if="ongoingEvents.length === 0 && pendingInvites.length === 0" class="ongoing__empty">
             <p class="ongoing__empty-text">進行中のイベントはありません</p>
             <div class="empty-actions">
               <button class="btn-brand" @click="router.push('/make-event')">イベントを作成する</button>
@@ -125,6 +126,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { collection, query, where, onSnapshot, getDoc, doc, deleteDoc, updateDoc, addDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
 import { buildPaymentOverview } from '@/lib/paymentOverview.js';
 import { ongoingEventsOf } from '@/lib/eventMembership';
+import { unknownEmptyWatcher } from '@/lib/failureReason';
 import PaymentCarousel from '@/components/PaymentCarousel.vue';
 import BaseModal from '@/components/BaseModal.vue'; // 🌟 Eventブランチの統一モーダル
 import InviteCard from '@/components/InviteCard.vue';
@@ -136,6 +138,7 @@ const router = useRouter();
 const ongoingEvents = ref([]);
 const selectedEvent = ref(null);
 const loading = ref(true);
+const eventsFailed = ref(false); // 読み込めていないのに「ありません」と出さない
 
 // 届いている招待（未読の event_invite）。参加済みのイベントぶんは出さない。
 const invites = ref([]);
@@ -171,7 +174,8 @@ const receivingTransactions = ref([]);
 const payingTransactions = ref([]);
 const receiveReady = ref(false);
 const payReady = ref(false);
-const summaryError = ref(false);
+const summaryFailed = ref({}); // 受け取る側・支払う側のどちらかでも読めていなければ、金額を出さない
+const summaryError = computed(() => Object.values(summaryFailed.value).some(Boolean));
 const summaryLoading = computed(() => !receiveReady.value || !payReady.value);
 const paymentOverview = computed(() => buildPaymentOverview(
   [...receivingTransactions.value, ...payingTransactions.value], summaryUid.value,
@@ -234,8 +238,11 @@ const subscribeEvents = (myUid) => {
   loading.value = true;
   const q = query(collection(db, "events"), where("participants", "array-contains", myUid));
 
-  unsubEvents = onSnapshot(q, async (snapshot) => {
+  eventsFailed.value = false;
+  const isUnknown = unknownEmptyWatcher();
+  unsubEvents = onSnapshot(q, { includeMetadataChanges: true }, async (snapshot) => {
     const seq = ++eventsSeq;
+    eventsFailed.value = isUnknown(snapshot);
     try {
       const rawEvents = snapshot.docs
         .map(d => ({ id: d.id, ...d.data() }))
@@ -263,6 +270,7 @@ const subscribeEvents = (myUid) => {
     }
   }, (error) => {
     console.error("イベント取得に失敗:", error);
+    eventsFailed.value = true;
     loading.value = false;
   });
 };
@@ -285,7 +293,7 @@ onMounted(() => {
     payingTransactions.value = [];
     receiveReady.value = false;
     payReady.value = false;
-    summaryError.value = false;
+    summaryFailed.value = {};
     if (!user) invites.value = [];
     subscribeEvents(user ? user.uid : null);
     if (user) {
@@ -294,10 +302,15 @@ onMounted(() => {
       // 届いている招待を監視（イベント一覧と同じ内容を先頭に出す）
       unsubInvites = subscribePendingInvites(myUid, (list) => { invites.value = list; });
 
-      const watchSide = (field, target, ready) => onSnapshot(
+      const watchSide = (field, target, ready, isUnknown = unknownEmptyWatcher()) => onSnapshot(
         query(collection(db, 'transactions'), where(field, '==', myUid)),
+        { includeMetadataChanges: true },
         snapshot => {
           if (summaryUid.value !== myUid) return;
+          // サーバーにつながらないときの空の結果は「0円」ではない。つながると同じ購読に続きが届く
+          const unknown = isUnknown(snapshot);
+          summaryFailed.value = { ...summaryFailed.value, [field]: unknown };
+          if (unknown) return;
           target.value = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
           ready.value = true;
           const opposite = field === 'paidToId' ? 'paidById' : 'paidToId';
@@ -306,7 +319,7 @@ onMounted(() => {
         error => {
           if (summaryUid.value !== myUid) return;
           console.error('支払い状況を取得できませんでした:', error);
-          summaryError.value = true;
+          summaryFailed.value = { ...summaryFailed.value, [field]: true };
           ready.value = true;
         },
       );
@@ -422,7 +435,7 @@ const goToEventDetail = (id) => {
 .ongoing__empty {
   text-align: center;
   color: var(--c-text-faint);
-  padding: 36px 0;
+  padding: 36px 20px;
   font-size: 14px;
   font-weight: var(--fw-medium);
   background: var(--c-surface);

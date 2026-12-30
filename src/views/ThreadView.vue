@@ -8,20 +8,22 @@
         <!-- グループ（みんなの精算）の進捗：誰が払ったか・X/Y -->
         <section v-if="isGroup" class="gprog">
           <div class="gprog__head">
-            <span class="gprog__count">{{ progressTotal }}人中 {{ progressDone }}人が精算済み</span>
+            <span class="gprog__count">{{ progressText }}</span>
             <button class="gprog__link" @click="goToPayScreen">支払い画面へ ›</button>
           </div>
-          <div class="gprog__bar"><div class="gprog__fill" :style="{ width: progressTotal ? (progressDone / progressTotal * 100) + '%' : '0%' }"></div></div>
-          <p class="gprog__split">割り勘の内訳（1人ずつの負担額）</p>
-          <div class="gprog__people">
-            <span v-for="p in payStatus" :key="p.uid" class="gperson" :class="{ 'is-done': p.done }">
-              <svg v-if="p.done" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
-              <svg v-else viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/></svg>
-              <span class="gperson__name">{{ p.name }}</span>
-              <span class="gperson__amt tnum">¥{{ (p.amount || 0).toLocaleString() }}</span>
-              <span class="gperson__tag">{{ p.done ? '精算済み' : '未払い' }}</span>
-            </span>
-          </div>
+          <template v-if="progressState === 'ready'">
+            <div class="gprog__bar"><div class="gprog__fill" :style="{ width: progressTotal ? (progressDone / progressTotal * 100) + '%' : '0%' }"></div></div>
+            <p class="gprog__split">割り勘の内訳（1人ずつの負担額）</p>
+            <div class="gprog__people">
+              <span v-for="p in payStatus" :key="p.uid" class="gperson" :class="{ 'is-done': p.done }">
+                <svg v-if="p.done" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+                <svg v-else viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/></svg>
+                <span class="gperson__name">{{ p.name }}</span>
+                <span class="gperson__amt tnum">¥{{ (p.amount || 0).toLocaleString() }}</span>
+                <span class="gperson__tag">{{ p.done ? '精算済み' : '未払い' }}</span>
+              </span>
+            </div>
+          </template>
         </section>
 
         <p v-else class="thread__hint">{{ label }}のやりとりです。</p>
@@ -37,7 +39,8 @@
             <span v-if="readLabel(m)" class="msg__read">{{ readLabel(m) }}</span>
           </div>
         </template>
-        <div v-if="messages.length === 0" class="thread__empty">まだメッセージはありません。</div>
+        <div v-if="loadFailed" class="thread__empty" role="alert">会話を読み込めていません。通信できているか確かめて、画面を開き直してください。</div>
+        <div v-else-if="messages.length === 0" class="thread__empty">まだメッセージはありません。</div>
       </template>
     </main>
 
@@ -158,6 +161,7 @@
 </template>
 
 <script setup>
+import { serverReason, unknownEmptyWatcher } from '@/lib/failureReason';
 import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { markTrailDone } from '@/lib/trailProgressSignal.js';
 import { useRoute, useRouter } from 'vue-router';
@@ -233,7 +237,7 @@ const askAi = async () => {
     markTrailDone('chat'); // お試しの案内へ「やってみた」と伝える
   } catch (error) {
     console.error('AI相談エラー:', error);
-    aiError.value = error?.message || '返信案を作れませんでした。時間をおいて、もう一度お試しください。';
+    aiError.value = serverReason(error, '返信案を作れませんでした。時間をおいて、もう一度お試しください。');
   } finally {
     aiLoading.value = false;
   }
@@ -264,6 +268,7 @@ const myName = ref('メンバー'); // 実際の名前は onMounted で users �
 const messages = ref([]);
 const draft = ref('');
 const loading = ref(true);
+const loadFailed = ref(false); // 読み込めていないのに「まだメッセージはありません」と出さない
 const sending = ref(false);
 const scrollArea = ref(null);
 let unsub = null;
@@ -293,6 +298,9 @@ const groupParticipants = ref([]);
 const payEventId = ref(null);
 const progressDone = ref(0);
 const progressTotal = ref(0);
+const progressState = ref('ready'); // 'loading' / 'failed' / 'ready'。端末にある分だけで「1人中 0人」のように数えない
+const progressText = computed(() => ({ loading: '精算の状況を読み込み中…', failed: '精算の状況を読み込めていません' }[progressState.value]
+  || `${progressTotal.value}人中 ${progressDone.value}人が精算済み`));
 const payStatus = ref([]); // 誰が払ったか [{ uid, name, amount, done }]
 const payTxs = ref([]);    // この件の取引（支払い画面への遷移に使う）
 
@@ -364,6 +372,26 @@ const scrollToBottom = () => nextTick(() => {
   if (el) el.scrollTop = el.scrollHeight;
 });
 
+// 会話の情報を読む。圏外なら、つながって中身が分かるまで待つ。
+// 分からないまま進むと、割り勘の会話を1対1として保存し直し、ほかの人が会話から外れてしまう。
+const readThread = async () => {
+  const threadRef = doc(db, 'threads', threadId);
+  try {
+    return await getDoc(threadRef);
+  } catch (e) {
+    if (e?.code !== 'unavailable' || left) throw e;
+    loadFailed.value = true; // 待っている間も「読み込み中」のままにしない
+    loading.value = false;
+    return new Promise((resolve, reject) => {
+      unsub = onSnapshot(threadRef, { includeMetadataChanges: true }, (d) => {
+        if (!d.exists() && d.metadata?.fromCache) return;
+        unsub();
+        resolve(d);
+      }, reject);
+    });
+  }
+};
+
 onMounted(async () => {
   if (!myUid || !threadId) { loading.value = false; return; }
   try {
@@ -373,19 +401,21 @@ onMounted(async () => {
     // 🌟 既存スレッドを読み、グループ（支払い1件）チャットかどうかを判定
     let existingData = null;
     try {
-      const existing = await getDoc(doc(db, 'threads', threadId));
+      const existing = await readThread();
       if (existing.exists()) {
         existingData = existing.data();
         const saved = existingData.subjectLabel;
         if (saved && saved !== '取引の件' && (!opened.label || opened.label === '取引の件')) label.value = saved;
         // チャット一覧から開いたときは相手UIDが渡ってこないので、参加者から補う
         // （空のまま ensureThread を呼ぶと participants が壊れ、相手の一覧から会話が消える）
-        if (!otherUid.value) {
-          const found = (existingData.participants || []).find((u) => u && u !== myUid);
-          if (found) otherUid.value = found;
-        }
+        // 1対1の相手は、会話に保存してある参加者から決める
+        const members = existingData.participants || [];
+        const found = members.find((u) => u && u !== myUid);
+        const replaced = !!found && members.length <= 2 && !!otherUid.value && otherUid.value !== found;
+        if (found && (!otherUid.value || replaced)) otherUid.value = found;
         const savedName = existingData.participantNames?.[otherUid.value];
-        if (savedName && (!opened.otherName || otherName.value === '相手')) otherName.value = savedName;
+        if (replaced) otherName.value = savedName || '相手';
+        else if (savedName && (!opened.otherName || otherName.value === '相手')) otherName.value = savedName;
         // グループ判定
         if (existingData.type === 'payment' || (existingData.participants || []).length > 2) {
           isGroup.value = true;
@@ -398,7 +428,10 @@ onMounted(async () => {
     // グループチャットは既に存在するので ensureThread（1対1用）は呼ばない
     // 相手が分からないときも作らない（participants が [自分, ''] になるのを防ぐ）
     if (!isGroup.value && otherUid.value) {
-      await ensureThread(threadId, { myUid, myName: myName.value, otherUid: otherUid.value, otherName: otherName.value, label: label.value, eventId });
+      const saving = ensureThread(threadId, { myUid, myName: myName.value, otherUid: otherUid.value, otherName: otherName.value, label: label.value, eventId });
+      // 圏外では保存が終わらない。会話がもうあるなら、待たずに中身を読みに行く
+      if (existingData) saving.catch((e) => console.error('会話の情報を保存できませんでした:', e));
+      else await saving;
     }
     // グループチャット：紐づく取引を購読して進捗（誰が払ったか・X/Y）を出す。
     // 🌟 まとめて引かず、1件ずつ購読する。
@@ -407,6 +440,7 @@ onMounted(async () => {
     if (isGroup.value && threadId.startsWith('pay-')) {
       const names = existingData?.participantNames || {};
       const ids = (existingData?.transactionIds || []).filter(Boolean);
+      progressState.value = 'loading';
       const apply = (rows) => {
         const txs = ids.map((id) => rows.get(id)).filter(Boolean);
         payTxs.value = txs;
@@ -416,19 +450,29 @@ onMounted(async () => {
       };
       if (ids.length) {
         const rows = new Map();
-        const stops = ids.map((id) => onSnapshot(doc(db, 'transactions', id), (d) => {
-          if (d.exists()) rows.set(id, { id, ...d.data() }); else rows.delete(id);
+        const waiting = new Set(ids); // まだ何も届いていない取引
+        const missing = new Set(); // つながらず、端末にも無い取引
+        const update = (id, notRead = false) => {
+          waiting.delete(id);
+          if (notRead) missing.add(id); else missing.delete(id);
+          progressState.value = missing.size ? 'failed' : (waiting.size ? 'loading' : 'ready');
           apply(rows);
-        }, () => { rows.delete(id); apply(rows); }));
+        };
+        const stops = ids.map((id) => onSnapshot(doc(db, 'transactions', id), { includeMetadataChanges: true }, (d) => {
+          if (d.exists()) rows.set(id, { id, ...d.data() }); else rows.delete(id);
+          update(id, !d.exists() && !!d.metadata?.fromCache);
+        }, () => { rows.delete(id); update(id); }));
         unsubPay = () => stops.forEach((stop) => stop());
       } else {
         // 古いチャットには取引の控えが無いので、これまでどおり引く
         const hid = threadId.slice(4);
-        unsubPay = onSnapshot(query(collection(db, 'transactions'), where('historyId', '==', hid)), (snap) => {
+        const isTxUnknown = unknownEmptyWatcher();
+        unsubPay = onSnapshot(query(collection(db, 'transactions'), where('historyId', '==', hid)), { includeMetadataChanges: true }, (snap) => {
           const rows = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
-          ids.push(...rows.keys());
+          ids.splice(0, ids.length, ...rows.keys()); // 届くたびに入れ替える（足していくと、同じ人を2回数える）
+          progressState.value = isTxUnknown(snap, true) ? 'failed' : 'ready'; // 一部だけ端末にあるときも、数えずに待つ
           apply(rows);
-        }, () => {});
+        }, () => { progressState.value = 'failed'; });
       }
     }
 
@@ -455,13 +499,18 @@ onMounted(async () => {
     }
 
     const q = query(collection(db, 'threads', threadId, 'messages'), orderBy('createdAt', 'asc'));
-    unsub = onSnapshot(q, (snap) => {
+    const isUnknown = unknownEmptyWatcher();
+    let shown = false;
+    unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
       messages.value = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      // 会話の中身が出たところで、自分の未読を0にする（読み込みの途中で離れたら、未読のまま残す）
-      const first = loading.value;
+      loadFailed.value = isUnknown(snap);
       loading.value = false;
+      if (loadFailed.value) return;
+      // 会話の中身が出たところで、自分の未読を0にする（読み込みの途中で離れたら、未読のまま残す）
+      const first = !shown;
+      shown = true;
       if (first) updateDoc(doc(db, 'threads', threadId), { [`unread.${myUid}`]: 0 }).catch(() => {});
-      scrollToBottom();
+      if (first || snap.docChanges().length) scrollToBottom(); // 通信の状態が変わっただけのときは、読んでいる位置を動かさない
       // 相手のメッセージを既読にする（自分がまだ読んでいないもの）
       snap.docs.forEach((d) => {
         const m = d.data();
@@ -469,11 +518,12 @@ onMounted(async () => {
           updateDoc(d.ref, { readBy: arrayUnion(myUid) }).catch(() => {});
         }
       });
-    }, (e) => { console.error('スレッド購読エラー:', e); loading.value = false; });
+    }, (e) => { console.error('スレッド購読エラー:', e); loadFailed.value = true; loading.value = false; });
     // 読み込みの途中で離れていたら購読を残さない（見ていない会話が既読になるのを防ぐ）
     if (left) stopListening();
   } catch (e) {
     console.error('スレッド初期化エラー:', e);
+    loadFailed.value = true;
     loading.value = false;
   }
 });

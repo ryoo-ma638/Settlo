@@ -1,3 +1,4 @@
+import { combinedLoadState, failureReason, isUnknownEmpty, serverReason } from '../src/lib/failureReason.js';
 import assert from 'node:assert/strict';
 import { test, afterEach } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -42,7 +43,7 @@ Object.assign(bindings, eventStatus, Object.fromEntries([...importNames].filter(
   useEventActionContext: () => ({ setPaymentAvailability() {} }),
   buildEventNetSettlement,
   // 終了の判断と名前の出し方は本物を使う（計算だけなので差し替える必要が無い）
-  eventEndState, endByMe, payerNameFrom,
+  eventEndState, endByMe, payerNameFrom, combinedLoadState, failureReason, isUnknownEmpty, serverReason,
 });
 const Component = new Function(...Object.keys(bindings), compiled)(...Object.values(bindings));
 Component.render = () => null;
@@ -102,7 +103,7 @@ test('まとめて精算は独立した内訳フィルターを持たず、全�
   state.eventData.participants = [
     { id: 'me', name: 'A' }, { id: 'B', name: 'B' }, { id: 'C', name: 'C' },
   ];
-  state.txLoaded = true;
+  state.loadState = { history: 'ready', tx: 'ready', legs: 'ready' };
   state.txById = {
     ab: { id: 'ab', paidById: 'me', paidToId: 'B', amount: 1000, status: 'unpaid', itemName: '宿' },
     bc: { id: 'bc', paidById: 'B', paidToId: 'C', amount: 1000, status: 'unpaid', itemName: '食事' },
@@ -159,7 +160,7 @@ test('進行中に追加された取引だけを反映する前に確認を求�
   state.eventData.activeEventSettlementPlanId = 'plan-1';
   state.settlementPlan = { id: 'plan-1', status: 'open', sourceTransactions: [] };
   state.settlementLegs = [{ id: 'open', fromId: 'me', toId: 'B', amount: 500, status: 'unpaid' }];
-  state.txLoaded = true;
+  state.loadState = { history: 'ready', tx: 'ready', legs: 'ready' };
   state.txById = {
     reserved: { id: 'reserved', paidById: 'me', paidToId: 'B', amount: 500, status: 'unpaid', eventSettlementPlanId: 'plan-1' },
     added: { id: 'added', paidById: 'B', paidToId: 'C', amount: 300, status: 'unpaid' },
@@ -181,7 +182,7 @@ test('受取を確認できなかった行がある間は追加分を組み替�
     id: 'review', fromId: 'me', toId: 'B', amount: 1000,
     status: 'unpaid', reviewRequired: true,
   }];
-  state.txLoaded = true;
+  state.loadState = { history: 'ready', tx: 'ready', legs: 'ready' };
   state.txById = {
     added: { id: 'added', paidById: 'B', paidToId: 'C', amount: 500, status: 'unpaid' },
   };
@@ -263,7 +264,7 @@ test('精算前の詳細からも、保存前の確認画面へ進める', async
   state.eventData.participants = [
     { id: 'me', name: 'A' }, { id: 'B', name: 'B' }, { id: 'C', name: 'C' },
   ];
-  state.txLoaded = true;
+  state.loadState = { history: 'ready', tx: 'ready', legs: 'ready' };
   state.txById = {
     ab: { id: 'ab', paidById: 'me', paidToId: 'B', amount: 1000, status: 'unpaid', itemName: '宿' },
     bc: { id: 'bc', paidById: 'B', paidToId: 'C', amount: 1000, status: 'unpaid', itemName: '食事' },
@@ -400,7 +401,7 @@ test('終了警告からまとめて精算へ到達し、履歴フィルター�
 test('履歴表示が完了でも未払いtransactionがあればイベントを終了しない', () => {
   const state = mount();
   state.eventData.history = state.eventData.history.map(row => ({ ...row, status: 'completed' }));
-  state.txLoaded = true;
+  state.loadState = { history: 'ready', tx: 'ready', legs: 'ready' };
   state.txById = {
     remaining: { id: 'remaining', paidById: 'me', paidToId: 'other', amount: 100, status: 'unpaid' },
   };
@@ -450,7 +451,7 @@ test('再開は確認前に保存せず、確認後もイベントの終了状�
   assert.equal(state.reopening, true);
   assert.equal(state.eventData.ended, true, '保存前に再開済みと扱わない');
   await confirm();
-  assert.deepEqual(updates, [{ ref: 'event-ref', patch: { ended: false, endedAt: null } }]);
+  assert.deepEqual(updates, [{ ref: 'event-ref', patch: { ended: false, endedAt: null, endedBy: [] } }]);
   finish();
   await saving;
   assert.equal(state.eventData.ended, false);
@@ -535,4 +536,22 @@ test('立て替えた人の名前が、読み込み中でも「メンバー」�
   assert.equal(state.payerNameOf({ payerUid: 'u1', payer: 'ゲスト394' }), 'ゲスト394');
   state.eventData.participants = [{ id: 'u1', name: '本当の名前' }];
   assert.equal(state.payerNameOf({ payerUid: 'u1', payer: 'ゲスト394' }), '本当の名前');
+});
+
+test('自分だけ終了したイベントは、自分の分だけを取り消して再開できる', async () => {
+  const state = mount({ id: 'event-test' });
+  bindings.auth.currentUser = { uid: 'me' };
+  state.myUid = 'me';
+  state.eventData.participants = [{ id: 'me' }, { id: 'friend' }];
+  state.eventData.ended = false;
+  state.eventData.endedBy = ['me'];
+  const updates = [];
+  apiHandlers.doc = () => 'event-ref';
+  apiHandlers.arrayRemove = (uid) => ({ remove: uid });
+  apiHandlers.updateDoc = async (_ref, patch) => { updates.push(patch); };
+  state.handleReopenEvent();
+  apiHandlers.showToast = () => {};
+  try { await state.alertState.onConfirm(); } finally { bindings.auth.currentUser = null; }
+  assert.deepEqual(updates, [{ endedBy: { remove: 'me' } }]);
+  assert.deepEqual(state.eventData.endedBy, []);
 });

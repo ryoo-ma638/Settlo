@@ -38,6 +38,7 @@ import { useRouter } from 'vue-router';
 import BaseModal from '@/components/BaseModal.vue';
 import { formatDate } from '@/lib/format';
 import { showToast } from '@/lib/toast';
+import { failureReason } from '@/lib/failureReason';
 import { acceptEventInvite, rejectEventInvite } from '@/lib/invite';
 
 const props = defineProps({
@@ -67,7 +68,7 @@ const onAccept = async () => {
     router.push(`/event/${res.eventId}`);
   } catch (e) {
     console.error('招待の参加に失敗:', e);
-    showToast('参加に失敗しました。電波状況を確認してください');
+    showToast(`参加できませんでした。${failureReason(e)}`);
   } finally {
     busy.value = false;
   }
@@ -88,7 +89,7 @@ const onDecline = async (reason) => {
     showToast('招待を辞退しました');
   } catch (e) {
     console.error('招待の辞退に失敗:', e);
-    showToast('辞退に失敗しました。電波状況を確認してください');
+    showToast(`辞退できませんでした。${failureReason(e)}`);
   } finally {
     busy.value = false;
   }

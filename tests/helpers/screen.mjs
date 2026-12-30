@@ -17,7 +17,7 @@ export const asModule = (code) => `data:text/javascript;base64,${Buffer.from(cod
 const EMPTY = asModule('export default { render: () => null };');
 
 // 通信する部品だけを差し替え、計算だけの部品は本物を使う
-const NETWORK = /^(firebase\/.+|@\/firebase|\.\.\/firebase|@\/lib\/(thread|userName|paymentAddedNotifications|settlement|settlementApi)(\.js)?)$/;
+const NETWORK = /^(firebase\/.+|@\/firebase|\.\.\/firebase|@\/lib\/(approvalLog|invite|thread|userName|paymentAddedNotifications|settlement|settlementApi)(\.js)?)$/;
 const resolveImport = (name, stubs) => {
   if (name === 'vue' || name === 'vue-router') return import.meta.resolve(name);
   if (NETWORK.test(name)) return FAKE;
@@ -35,14 +35,17 @@ export async function loadScreen(path, { inlineTemplate = false, stubs = {}, par
   if (!inlineTemplate) component.render = () => null;
   if (part) {
     const source = descriptor.template.content.match(part)[0];
-    const { code } = compileTemplate({ source, id: 'screen-test', filename: path, compilerOptions: { bindingMetadata: script.bindings } });
+    const { code } = compileTemplate({ source, id: 'screen-test', filename: path, compilerOptions: { bindingMetadata: script.bindings, hoistStatic: false } });
     component.render = (await import(asModule(rewrite(code, stubs)))).render;
   }
   return { component, url };
 }
 
+// 画面から切り出した処理（composables など）を、保存先だけ差し替えて読み込む
+export const loadModule = async (path) => import(asModule(rewrite(read(path).replaceAll("'./", `'@/${path.slice(0, path.lastIndexOf('/') + 1)}`), {})));
+
 // 画面に出た文字とボタンだけを調べられる、ごく小さな表示先
-const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null });
+const node = (tag, text = '') => ({ tag, text, props: {}, children: [], parent: null, options: [], addEventListener() {} }); // 後ろの2つは選択欄（select）のため
 export const body = node('body');
 const detach = (child) => {
   if (!child.parent) return;

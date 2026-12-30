@@ -19,13 +19,15 @@ export function resetIo(docs = {}) {
 
 export const db = {};
 export const functions = {};
-export const auth = { get currentUser() { return io.uid ? { uid: io.uid } : null; } };
+export const onAuthStateChanged = (_auth, next) => { queueMicrotask(() => next(auth.currentUser)); return () => {}; };
+export const auth = { get currentUser() { return io.uid ? { uid: io.uid } : null; }, onAuthStateChanged: (next) => onAuthStateChanged(auth, next) };
 
 const join = (base, parts) => [base?.path, ...parts].filter(Boolean).join('/');
 export const doc = (base, ...parts) => ({ path: join(base, parts), id: parts.at(-1) });
 export const collection = (base, ...parts) => ({ path: join(base, parts), list: true });
 export const where = (field, op, value) => ({ field, op, value });
 export const orderBy = () => null;
+export const limit = () => null;
 export const query = (ref, ...filters) => ({ ...ref, filters: filters.filter(Boolean) });
 
 const STAMP = { seconds: 0, toMillis: () => 0 };
@@ -50,21 +52,39 @@ const docSnap = (path) => {
   const data = io.docs.get(path);
   return { id: path.split('/').at(-1), ref: { path }, exists: () => data !== undefined, data: () => data, metadata: { fromCache: false } };
 };
+// 圏外で1件だけを読む。端末に残っていれば控えが、無ければ「無い」が、どちらも端末から届く
+const onDeviceDoc = (path) => {
+  const at = path.lastIndexOf('/');
+  const cached = io.onDevice?.[path.slice(0, at)];
+  if (!cached) return docSnap(path);
+  const data = cached.includes(path.slice(at + 1)) ? io.docs.get(path) : undefined;
+  return { ...docSnap(path), exists: () => data !== undefined, data: () => data, metadata: { fromCache: true } };
+};
+const matches = (value, { op, value: wanted }) => {
+  if (op === 'array-contains') return (value || []).includes(wanted);
+  if (op === 'in') return wanted.includes(value);
+  if (op === '>=') return value >= wanted;
+  if (op === '<=') return value <= wanted;
+  return value === wanted;
+};
 const listSnap = (ref) => {
   const docs = [...io.docs.keys()]
     .filter((path) => path.startsWith(`${ref.path}/`) && !path.slice(ref.path.length + 1).includes('/'))
     .map(docSnap)
-    .filter((snap) => (ref.filters || []).every((f) => snap.data()[f.field] === f.value));
+    .filter((snap) => (ref.filters || []).every((f) => matches(snap.data()[f.field], f)));
   const cached = io.onDevice?.[ref.path]; // 端末に残っていた分だけが先に届いた状態を作る
   const shown = cached ? docs.filter((snap) => cached.includes(snap.id)) : docs;
-  return { docs: shown, forEach: (fn) => shown.forEach(fn), metadata: { fromCache: !!cached } };
+  return { docs: shown, empty: shown.length === 0, forEach: (fn) => shown.forEach(fn), docChanges: () => shown, metadata: { fromCache: !!cached } };
 };
-const snapOf = (ref) => (ref.list ? listSnap(ref) : docSnap(ref.path));
+const snapOf = (ref) => (ref.list ? listSnap(ref) : onDeviceDoc(ref.path));
 
 export const getDoc = async (ref) => {
   if (io.holdRead) await io.holdRead; // 読み込みの途中を作る
-  return docSnap(ref.path);
+  const snap = onDeviceDoc(ref.path);
+  if (snap.metadata.fromCache && !snap.exists()) throw Object.assign(new Error('client is offline'), { code: 'unavailable' });
+  return snap;
 };
+export const getDocFromServer = getDoc;
 export const getDocs = async (ref) => listSnap(ref);
 export const deliver = () => { for (const listener of [...io.listeners]) listener(); };
 export const onSnapshot = (ref, ...rest) => {
@@ -103,11 +123,15 @@ export const resolvePaymentThreadByTx = note('resolvePaymentThreadByTx');
 export const retirePaymentThread = note('retirePaymentThread');
 export const resolveThreadForTx = note('resolveThreadForTx');
 export const publishPaymentAddedNotifications = note('publishPaymentAddedNotifications');
+export const logApprovalBoth = note('logApprovalBoth');
+export const subjectKey = () => '';
+export const isSelfName = (name) => name === '自分';
 export const threadIdFor = (...parts) => parts.join('_');
 export const subjectLabel = () => '';
 export const getMyName = async () => '自分';
 export const getUserName = async () => '自分';
 export const ensureThread = note('ensureThread');
+export const subscribePendingInvites = () => () => {}; // 届いている招待は無いものとする
 export const httpsCallable = () => async () => ({ data: {} });
 export const COUNTER_REVERT_TEXT = '';
 export const fetchBatchTransactions = async () => [];

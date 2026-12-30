@@ -14,7 +14,7 @@ export const useRoute=()=>({path:'/friend',params:{},query:{}});
 export const collection=(_db,...path)=>({path:path.join('/')});
 export const where=(field,op,value)=>({field,op,value});
 export const query=(ref,...filters)=>({...ref,filters});
-export const onSnapshot=(ref,next,error)=>{const stream={ref,next,error,active:true};streams.push(stream);return()=>{stream.active=false;};};
+export const onSnapshot=(ref,_options,next,error)=>{const stream={ref,next,error,active:true};streams.push(stream);return()=>{stream.active=false;};};
 export const doc=()=>{},getDoc=async()=>({exists:()=>false}),getDocFromServer=getDoc,serverTimestamp=()=>{};
 export const setDoc=(...args)=>writes.push(args),updateDoc=setDoc,deleteDoc=setDoc,addDoc=setDoc;
 export const writeBatch=()=>({set(){},delete(){},commit(){return Promise.resolve();}});
@@ -28,6 +28,7 @@ const source = compileScript(descriptor, {id:'friend-count-test'}).content.repla
   : name==='../lib/friendTransactionCounts.js' ? new URL('../src/lib/friendTransactionCounts.js',import.meta.url).href
   // 残高の数え方は本物を通す。差し替えると、一覧と詳細の食い違いを見逃す
   : name==='../lib/friendBalance.js' ? new URL('../src/lib/friendBalance.js',import.meta.url).href
+  : name==='@/lib/failureReason' ? new URL('../src/lib/failureReason.js',import.meta.url).href
   : mockUrl));
 const Component=(await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'))).default;
 Component.render=()=>null;
@@ -120,4 +121,11 @@ test('一覧の金額は、イベントでまとめて精算中の分を足さ�
   emit('transactions',[],'paidById');
   const row = state.processedList.find(u => u.uid === 'friend');
   assert.equal(row.net, 100);
+});
+test('フレンドの一覧を読めなかったら、読み込み中のまま止まらず、失敗と分かる',()=>{
+  stream('users/me/friends').error(new Error('読めない'));
+  assert.equal(state.loading,false);
+  assert.equal(state.loadFailed,true);
+  emit('users/me/friends',[{id:'friend',name:'相手'}]);
+  assert.equal(state.loadFailed,false);
 });

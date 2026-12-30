@@ -38,7 +38,7 @@
             </div>
 
             <div class="user-list">
-              <div v-if="processedList.length === 0" class="empty-msg">該当するユーザーがいません</div>
+              <div v-if="processedList.length === 0" class="empty-msg">{{ emptyText }}</div>
               
               <div class="user-item" v-for="user in processedList" :key="user.uid">
                 <div class="user-left">
@@ -83,6 +83,7 @@ import BaseModal from '@/components/BaseModal.vue';
 import MessageField from '@/components/MessageField.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import { db, auth } from '@/firebase';
+import { failureReason, isUnknownEmpty, unknownEmptyWatcher } from '@/lib/failureReason';
 import { collection, onSnapshot, doc, getDoc, getDocs, query, where, limit, addDoc, serverTimestamp } from 'firebase/firestore';
 
 const props = defineProps({
@@ -112,12 +113,16 @@ const inviteMessage = ref(''); // この招待に添えるひとこと（任意�
 
 // 🌟 自分の本物のフレンド一覧（users/{myUid}/friends をリアルタイム購読）
 const friends = ref([]);
+const friendsState = ref('loading'); // 'loading' / 'failed' / 'ready'。読み込めていないのに「いません」と出さない
 let unsubFriends = null;
 const startFriends = () => {
   const myUid = auth.currentUser?.uid;
   if (!myUid) return;
   if (unsubFriends) unsubFriends();
-  unsubFriends = onSnapshot(collection(db, 'users', myUid, 'friends'), (snap) => {
+  friendsState.value = 'loading';
+  const isUnknown = unknownEmptyWatcher();
+  unsubFriends = onSnapshot(collection(db, 'users', myUid, 'friends'), { includeMetadataChanges: true }, (snap) => {
+    friendsState.value = isUnknown(snap) ? 'failed' : 'ready';
     friends.value = snap.docs.map((d) => {
       const x = d.data();
       return {
@@ -130,19 +135,23 @@ const startFriends = () => {
         addedSec: x.addedAt?.seconds || 0,
       };
     });
-  });
+  }, (e) => { console.error('フレンドの読み込みエラー:', e); friendsState.value = 'failed'; });
 };
 
 // 🌟 フレンド以外も招待できるように、名前(完全一致)・UIDで全ユーザー検索
 const globalResults = ref([]);
+const searchState = ref('ready'); // 'loading' / 'failed' / 'ready'
 const runGlobalSearch = async () => {
   const text = searchQuery.value.trim();
   globalResults.value = [];
+  searchState.value = text ? 'loading' : 'ready';
   if (!text) return;
+  let next = 'ready';
   const myUid = auth.currentUser?.uid;
   const found = [];
   try {
     const snap = await getDocs(query(collection(db, 'users'), where('name', '==', text), limit(10)));
+    if (isUnknownEmpty(snap)) next = 'failed';
     snap.forEach((d) => {
       if (d.id !== myUid) {
         const x = d.data();
@@ -159,7 +168,10 @@ const runGlobalSearch = async () => {
     }
   } catch (e) {
     console.error('ユーザー検索エラー:', e);
+    next = 'failed';
   }
+  if (searchQuery.value.trim() !== text) return; // 探している間に文字が変わったら、古い結果は使わない
+  searchState.value = next;
   // すでにフレンドの人は（下のフレンド一覧に出るので）重複除去
   const friendUids = new Set(friends.value.map((f) => f.uid));
   globalResults.value = found.filter((u) => !friendUids.has(u.uid));
@@ -190,6 +202,16 @@ const processedList = computed(() => {
   });
 });
 
+const emptyText = computed(() => {
+  const states = [friendsState.value, searchState.value];
+  if (states.includes('failed')) {
+    return searchQuery.value.trim()
+      ? '検索できませんでした。通信できているか確かめて、もう一度お試しください。'
+      : 'フレンドを読み込めていません。通信できているか確かめて、画面を開き直してください。';
+  }
+  return states.includes('loading') ? '読み込み中…' : '該当するユーザーがいません';
+});
+
 const isParticipant = (uid) => (props.participantUids || []).includes(uid);
 
 // 🌟 承認制：即追加せず「招待通知」を送る（相手が承認するとイベントに参加）
@@ -218,7 +240,7 @@ const invite = async (user) => {
     showModal({ type: 'success', title: '招待を送りました', message: `${user.name}さんに招待を送りました。相手が承認するとイベントに参加します。` });
   } catch (e) {
     console.error('招待エラー:', e);
-    showModal({ type: 'error', title: '招待失敗', message: '招待に失敗しました。電波状況を確認してください。' });
+    showModal({ type: 'error', title: '招待を送れませんでした', message: failureReason(e) });
   }
 };
 

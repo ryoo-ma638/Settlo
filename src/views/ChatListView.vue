@@ -55,6 +55,7 @@ import PageHeader from '../components/PageHeader.vue';
 import { formatDate } from '../lib/format';
 import { avatarColor, avatarInitial } from '@/lib/avatar';
 import { displayName } from '@/lib/selfName';
+import { unknownEmptyWatcher } from '@/lib/failureReason';
 
 const myUid = auth.currentUser?.uid || '';
 const matters = ref([]);   // 表示対象のスレッド（件）一覧
@@ -88,9 +89,9 @@ const subscribe = () => {
   visibleCount.value = DISPLAY_STEP;
   if (!myUid) { loadError.value = 'ログイン状態を確認して、開き直してください。'; loading.value = false; return; }
   const q = query(collection(db, 'threads'), where('participants', 'array-contains', myUid));
-  unsub = onSnapshot(q, (snap) => {
+  const isUnknown = unknownEmptyWatcher();
+  unsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
     if (version !== subscriptionVersion) return;
-    loadError.value = '';
     const out = [];
     snap.docs.forEach((docSnap) => {
       const t = docSnap.data();
@@ -119,6 +120,7 @@ const subscribe = () => {
       });
     });
     matters.value = out;
+    loadError.value = isUnknown(snap, out.length === 0) ? '相談を読み込めていません。通信できているか確かめて、もう一度お試しください。' : '';
     loading.value = false;
   }, () => {
     if (version !== subscriptionVersion) return;

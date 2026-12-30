@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { buildGuideActions } from '../src/lib/guideActions.js';
+import { buildGuideActions, pendingApprovals } from '../src/lib/guideActions.js';
 import { buildPaymentOverview, headlineOf } from '../src/lib/paymentOverview.js';
 
 // デモの種データ（イベントのまとめて精算を開始した直後の状態）。
@@ -68,6 +68,23 @@ test('太郎のホームが「支払う ¥0」のとき、アシスタントも�
 test('購読した行に eventSettlementPlanId を持たせている', () => {
   // 行に印が無いと除外の判定ができないので、購読側の map を守る。
   const source = readFileSync(new URL('../src/composables/useGuideActions.js', import.meta.url), 'utf8');
-  assert.equal((source.match(/eventSettlementPlanId: data\.eventSettlementPlanId/g) || []).length, 2);
+  assert.match(source, /eventSettlementPlanId: data\.eventSettlementPlanId/); // 受け取る側と支払う側で同じ読み方をする
+  assert.match(source, /watchSide\(myUid, 'paidToId', 'paidById'/);
+  assert.match(source, /watchSide\(myUid, 'paidById', 'paidToId'/);
   assert.match(source, /buildGuideActions/);
+});
+
+test('まとめ精算の承認は、件数ぶん並べず1つの用事として、相殺後の額とまとめの画面で出す', () => {
+  const offset = { id: 'b1', role: 'main', gross: 2000, offset: 500, net: 1500, count: 3, counterCount: 1 };
+  const plain = { id: 'b2', role: 'main', gross: 900, offset: 0, net: 900, count: 2, counterCount: 0 };
+  const single = { id: 'b3', role: 'main', gross: 300, offset: 0, net: 300, count: 1, counterCount: 0 };
+  const row = (id, amount, settlementBatch = null) => ({ id, name: 'デモ太郎', amount, status: 'awaiting_approval', settlementBatch });
+  const list = [row('a1', 800, offset), row('a2', 700, offset), row('a3', 500, offset), row('c1', 400, plain), row('c2', 500, plain), row('s1', 300, single), row('n1', 100)];
+  assert.deepEqual(buildGuideActions(list, []).map((a) => [a.text, a.to]), [
+    ['デモ太郎さんの支払い ¥1,500 を承認してください', '/payment-detail/waiting-batch-b1'],
+    ['デモ太郎さんの支払い ¥900 を承認してください', '/payment-detail/waiting-batch-b2'],
+    ['デモ太郎さんの支払い ¥300 を承認してください', '/payment-detail/waiting-s1'],
+    ['デモ太郎さんの支払い ¥100 を承認してください', '/payment-detail/waiting-n1'],
+  ]);
+  assert.equal(pendingApprovals(list).length, 4);
 });

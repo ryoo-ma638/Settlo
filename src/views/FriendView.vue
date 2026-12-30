@@ -57,7 +57,8 @@
             :data-tour="index === 0 ? 'friend-row' : null"
             @click="navigateToDetail(user)"
           />
-          <div v-if="processedList.length === 0" class="empty-box">
+          <div v-if="loadFailed" class="empty-box" role="alert">フレンドの一覧を読み込めていません。通信できているか確かめて、画面を開き直してください。</div>
+          <div v-else-if="processedList.length === 0" class="empty-box">
             <template v-if="friendData.length === 0">
               <p class="empty-box__title">まだフレンドがいません</p>
               <p class="empty-box__desc">上の「フレンドを追加」から名前やIDで検索できます</p>
@@ -117,6 +118,7 @@ import UserAvatar from '@/components/UserAvatar.vue';
 import SkeletonRows from '@/components/SkeletonRows.vue';
 import FriendApproveModal from '@/components/FriendApproveModal.vue';
 import BaseModal from '@/components/BaseModal.vue';
+import { unknownEmptyWatcher } from '@/lib/failureReason';
 
 const route = useRoute();
 const router = useRouter();
@@ -165,6 +167,7 @@ const friendData = ref([]);
 const pendingRequests = ref([]);
 const pendingRequestsError = ref(false);
 const loading = ref(true); // フレンド一覧の初回読込中は true（スケルトン表示）
+const loadFailed = ref(false); // 読み込めていないのに「フレンドがいません」と出さない
 const countUid = ref(null);
 const countRows = reactive({ received: [], paid: [] });
 const countState = reactive({ received: 'loading', paid: 'loading' });
@@ -196,7 +199,7 @@ onMounted(() => {
     stopSubscriptions();
     const currentGeneration = generation;
     const listen = (reference, next, error = () => {}) => {
-      subscriptions.push(onSnapshot(reference,
+      subscriptions.push(onSnapshot(reference, { includeMetadataChanges: true },
         snapshot => { if (generation === currentGeneration) next(snapshot); },
         failure => { if (generation === currentGeneration) error(failure); }));
     };
@@ -205,7 +208,7 @@ onMounted(() => {
     countState.received = 'loading'; countState.paid = 'loading';
     friendData.value = []; pendingRequests.value = [];
     rebuildBalance();
-    loading.value = Boolean(user);
+    loading.value = Boolean(user); loadFailed.value = false;
     if (user) {
       const qReq = query(
         collection(db, "friendRequests"),
@@ -229,18 +232,21 @@ onMounted(() => {
       });
 
       // 相手ごとの残高（受取＝相手が自分に払う／支払＝自分が相手に払う・未完了のみ）
+      // つながらないときの空の結果は「取引なし」ではないので、取得できていない扱いにする
+      const isReceivedUnknown = unknownEmptyWatcher(), isPaidUnknown = unknownEmptyWatcher();
       listen(query(collection(db, "transactions"), where("paidToId", "==", user.uid)), (snap) => {
         countRows.received = snap.docs.map(d => ({ ...d.data(), id: d.id }));
-        countState.received = 'ready';
+        countState.received = isReceivedUnknown(snap) ? 'error' : 'ready';
         rebuildBalance();
       }, () => { countRows.received = []; countState.received = 'error'; });
       listen(query(collection(db, "transactions"), where("paidById", "==", user.uid)), (snap) => {
         countRows.paid = snap.docs.map(d => ({ ...d.data(), id: d.id }));
-        countState.paid = 'ready';
+        countState.paid = isPaidUnknown(snap) ? 'error' : 'ready';
         rebuildBalance();
       }, () => { countRows.paid = []; countState.paid = 'error'; });
 
       const qFriends = collection(db, "users", user.uid, "friends");
+      const isFriendsUnknown = unknownEmptyWatcher();
       listen(qFriends, (snapshot) => {
         friendData.value = snapshot.docs.map(doc => {
           const data = doc.data();
@@ -250,7 +256,13 @@ onMounted(() => {
             photo: data.photo || data.photoURL || ""
           };
         });
+        loadFailed.value = isFriendsUnknown(snapshot);
         loading.value = false; // フレンド一覧が届いたらスケルトン解除
+      }, (error) => {
+        console.error('フレンドの一覧を読み込めませんでした:', error);
+        friendData.value = [];
+        loadFailed.value = true;
+        loading.value = false;
       });
     } else {
       loading.value = false; // 未ログインなら待たない
